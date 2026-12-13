@@ -31,8 +31,9 @@ struct PredictionContext: Equatable {
     // MARK: - Conservative Fallback Acceptance
     func acceptance(for word: String) -> PredictionInsertion? {
         if case .typingSession = source {
-            guard input.validated([word]).first != nil,
-                let insertion = input.acceptance(for: word), insertion.deleteBackwardCount == 0
+            guard let validated = input.validatedSingle(word),
+                let insertion = input.acceptance(for: validated),
+                insertion.deleteBackwardCount == 0
             else { return nil }
             return insertion
         }
@@ -41,8 +42,10 @@ struct PredictionContext: Equatable {
 
     // MARK: - Snapshot Identity
     static func == (lhs: Self, rhs: Self) -> Bool {
-        lhs.target.hasSameFocus(as: rhs.target)
-            && lhs.value == rhs.value && lhs.input == rhs.input && lhs.source == rhs.source
+        lhs.source == rhs.source
+            && lhs.input == rhs.input
+            && lhs.value == rhs.value
+            && lhs.target.hasSameFocus(as: rhs.target)
     }
 }
 

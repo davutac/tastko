@@ -26,18 +26,23 @@ nonisolated struct OffensiveWords: Equatable, Sendable {
     /// layout shares; `#` starts a comment.
     init(tsv: String, language: String) {
         var entries: [String: Kind] = [:]
+        let langSlice = language[...]
         for line in tsv.split(whereSeparator: \.isNewline) where !line.hasPrefix("#") {
-            let fields = line.split(separator: "\t", omittingEmptySubsequences: false)
-            guard fields.count == 3, fields[0] == "*" || fields[0] == language[...] else {
-                continue
-            }
+            guard let tab1 = line.firstIndex(of: "\t") else { continue }
+            let langField = line[..<tab1]
+            guard langField == "*" || langField == langSlice else { continue }
+            let afterTab1 = line.index(after: tab1)
+            guard let tab2 = line[afterTab1...].firstIndex(of: "\t") else { continue }
+            let kindField = line[afterTab1..<tab2]
             let kind: Kind
-            switch fields[1] {
+            switch kindField {
             case "slur": kind = .slur
             case "swear": kind = .swear
             default: continue
             }
-            let spelling = fields[2].lowercased().split(separator: " ").joined(separator: " ")
+            let rawSpelling = line[line.index(after: tab2)...]
+            guard !rawSpelling.contains("\t") else { continue }
+            let spelling = rawSpelling.lowercased().split(separator: " ").joined(separator: " ")
             guard !spelling.isEmpty else { continue }
             if entries[spelling] != .slur { entries[spelling] = kind }
         }

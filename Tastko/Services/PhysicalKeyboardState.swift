@@ -18,11 +18,18 @@ final class PhysicalKeyboardState {
     @ObservationIgnored private let keyPressFlags = Dictionary(
         uniqueKeysWithValues: Key.allCases.map { ($0, KeyPressFlag()) }
     )
+    /// Per-control pressed flags so toolbar items never observe the full `snapshot`.
+    @ObservationIgnored private let controlPressFlags = Dictionary(
+        uniqueKeysWithValues: SystemControl.allCases.map { ($0, KeyPressFlag()) }
+    )
+    @ObservationIgnored private static let modifierAndCapsKeys: [Key] =
+        ModifierKey.allCases.map(\.key) + [.capsLock]
     @ObservationIgnored private var localMonitor: Any?
     @ObservationIgnored private var globalMonitor: Any?
     @ObservationIgnored private var workspaceObservers: [NSObjectProtocol] = []
     @ObservationIgnored private var controlDates: [SystemControl: Date] = [:]
     @ObservationIgnored private let readHardware: () -> PhysicalKeyboardSnapshot
+    @ObservationIgnored private let usesDefaultHardware: Bool
     @ObservationIgnored private let canObserve: () -> Bool
     @ObservationIgnored private var isRunning = false
     @ObservationIgnored private var syntheticKeys: Set<Key> = []
@@ -31,13 +38,13 @@ final class PhysicalKeyboardState {
 
     // MARK: - Initialization
     init(
-        readHardware: @escaping () -> PhysicalKeyboardSnapshot = PhysicalKeyboardState
-            .hardwareSnapshot,
+        readHardware: (() -> PhysicalKeyboardSnapshot)? = nil,
         canObserve: @escaping () -> Bool = {
             AXIsProcessTrusted() || CGPreflightListenEventAccess()
         }
     ) {
-        self.readHardware = readHardware
+        self.usesDefaultHardware = readHardware == nil
+        self.readHardware = readHardware ?? PhysicalKeyboardState.hardwareSnapshot
         self.canObserve = canObserve
     }
 
@@ -66,6 +73,11 @@ final class PhysicalKeyboardState {
                 isCapsLockEnabled = newValue.isCapsLockEnabled
             }
             if pressedControls != newValue.pressedControls {
+                for control in pressedControls.symmetricDifference(newValue.pressedControls) {
+                    controlPressFlags[control]?.isPressed = newValue.pressedControls.contains(
+                        control
+                    )
+                }
                 pressedControls = newValue.pressedControls
             }
         }
@@ -77,11 +89,12 @@ final class PhysicalKeyboardState {
     }
 
     /// Whether an on-screen key's action is physically pressed. Observes only that
-    /// key and the modifiers, so other key presses do not redraw its view.
+    /// key (and modifiers only when the stroke carries modifier requirements).
     func isPressed(_ action: KeyAction) -> Bool {
         switch action {
         case .keyStroke(let stroke):
             guard keyPressFlags[stroke.key]?.isPressed == true else { return false }
+            if stroke.modifiers.isEmpty { return true }
             return PhysicalKeyboardSnapshot(
                 pressedKeys: [stroke.key],
                 modifiers: modifiers,
@@ -91,6 +104,21 @@ final class PhysicalKeyboardState {
             return modifiers.contains(modifier)
         default:
             return false
+        }
+    }
+
+    /// Whether a function-toolbar item is physically pressed. Observes only that item's key
+    /// and/or control flag.
+    func isPressed(_ item: FunctionToolbarItem) -> Bool {
+        switch item.action {
+        case .key(let key):
+            return keyPressFlags[key]?.isPressed == true
+        case .system(let control):
+            if controlPressFlags[control]?.isPressed == true { return true }
+            guard item.id > 0, item.id <= FunctionToolbarItem.functionKeys.count else {
+                return false
+            }
+            return keyPressFlags[FunctionToolbarItem.functionKeys[item.id - 1]]?.isPressed == true
         }
     }
 
@@ -189,16 +217,27 @@ final class PhysicalKeyboardState {
             recordPhysicalKey(key, isDown: event.type == .keyDown)
             snapshot.setKey(key, isDown: event.type == .keyDown)
         case .flagsChanged:
-            let rawHardware = readHardware()
+            let rawHardware: PhysicalKeyboardSnapshot
+            if usesDefaultHardware {
+                rawHardware = Self.modifierHardwareSnapshot(
+                    eventKeyCode: event.keyCode,
+                    currentCapsLock: isCapsLockEnabled
+                )
+            }
+            else {
+                rawHardware = readHardware()
+            }
             if let key = Key(rawValue: event.keyCode) {
                 recordPhysicalKey(key, isDown: rawHardware.pressedKeys.contains(key))
             }
             let hardware = filteringSyntheticKeys(from: rawHardware)
-            snapshot.modifiers = hardware.modifiers
-            snapshot.isCapsLockEnabled = hardware.isCapsLockEnabled
-            for key in ModifierKey.allCases.map(\.key) + [.capsLock] {
-                snapshot.setKey(key, isDown: hardware.pressedKeys.contains(key))
+            var next = snapshot
+            next.modifiers = hardware.modifiers
+            next.isCapsLockEnabled = hardware.isCapsLockEnabled
+            for key in Self.modifierAndCapsKeys {
+                next.setKey(key, isDown: hardware.pressedKeys.contains(key))
             }
+            snapshot = next
         case .systemDefined:
             guard event.subtype.rawValue == Int16(NX_SUBTYPE_AUX_CONTROL_BUTTONS),
                 let control = Self.control(for: (event.data1 >> 16) & 0xFFFF)
@@ -233,14 +272,12 @@ final class PhysicalKeyboardState {
     /// the left-side modifier key down in the HID state without a flagsChanged event.
     /// Mask it so a poll during that window cannot latch a ghost modifier press.
     func recordPostedFlags(_ flags: CGEventFlags) {
-        let impliedKeys: [(CGEventFlags, Key)] = [
-            (.maskShift, .leftShift), (.maskControl, .leftControl),
-            (.maskAlternate, .leftOption), (.maskCommand, .leftCommand),
-            (.maskSecondaryFn, .function),
-        ]
-        for (flag, key) in impliedKeys where flags.contains(flag) {
-            maskSyntheticKey(key)
-        }
+        guard !flags.isEmpty else { return }
+        if flags.contains(.maskShift) { maskSyntheticKey(.leftShift) }
+        if flags.contains(.maskControl) { maskSyntheticKey(.leftControl) }
+        if flags.contains(.maskAlternate) { maskSyntheticKey(.leftOption) }
+        if flags.contains(.maskCommand) { maskSyntheticKey(.leftCommand) }
+        if flags.contains(.maskSecondaryFn) { maskSyntheticKey(.function) }
     }
 
     // MARK: - Poll Masking
@@ -265,6 +302,7 @@ final class PhysicalKeyboardState {
     private func filteringSyntheticKeys(from hardware: PhysicalKeyboardSnapshot)
         -> PhysicalKeyboardSnapshot
     {
+        guard !syntheticKeys.isEmpty else { return hardware }
         // Posting is asynchronous: keep masking a released virtual key until the
         // system state catches up. Real key events still track overlapping presses.
         let released = syntheticKeys.subtracting(syntheticKeysDown)
@@ -281,6 +319,35 @@ final class PhysicalKeyboardState {
     }
 
     // MARK: - Hardware
+    /// Polls only the 9 modifier keys and skips IOKit Caps Lock reads unless Caps Lock changed,
+    /// avoiding 108 redundant `CGEventSource.keyState` calls on every physical modifier event.
+    nonisolated private static func modifierHardwareSnapshot(
+        eventKeyCode: UInt16,
+        currentCapsLock: Bool
+    ) -> PhysicalKeyboardSnapshot {
+        var keys: Set<Key> = []
+        for modifier in ModifierKey.allCases {
+            let key = modifier.key
+            if key != .function, CGEventSource.keyState(.hidSystemState, key: key.cgKeyCode) {
+                keys.insert(key)
+            }
+        }
+        let hidFlags = CGEventSource.flagsState(.hidSystemState)
+        let combinedCapsLock = CGEventSource.flagsState(.combinedSessionState)
+            .contains(.maskAlphaShift)
+        let capsLockEnabled: Bool
+        if eventKeyCode == Key.capsLock.rawValue || combinedCapsLock != currentCapsLock {
+            capsLockEnabled = SystemCapsLock.currentState() ?? combinedCapsLock
+        }
+        else {
+            capsLockEnabled = currentCapsLock
+        }
+        return hardwareSnapshot(
+            pressedKeys: keys,
+            flags: hidFlags,
+            capsLockEnabled: capsLockEnabled
+        )
+    }
     nonisolated static func hardwareSnapshot() -> PhysicalKeyboardSnapshot {
         let keys = Set(
             Key.allCases.filter {

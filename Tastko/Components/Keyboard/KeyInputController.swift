@@ -217,6 +217,11 @@ final class KeyInputController {
             }
             return
         }
+        guard swipe.isSwiping(button.id) else {
+            swipe.cancel()
+            type(tap)
+            return
+        }
         let context = swipeContext()
         let previous = context.flatMap { SwipeVocabulary.previousWord(before: $0.input.context) }
         switch swipe.finish(buttonID: button.id, at: point, time: time, previous: previous) {
@@ -339,12 +344,35 @@ final class KeyInputController {
 
     /// Flags for a held key under the current physical modifiers and Caps Lock.
     private func currentModifiers(of hold: Hold) -> KeyModifiers? {
-        guard
-            case .keyStroke(let stroke) = resolve(
-                hold.button,
-                latchedModifiers: hold.latchedModifiers
-            ).action(for: hold.trigger)
-        else { return nil }
+        let base = LanguageAwareKeyResolver.presentation(
+            title: hold.button.title,
+            secondaryTitle: hold.button.secondaryTitle ?? "",
+            leftClickAction: hold.button.primaryAction,
+            rightClickAction: hold.button.secondaryAction,
+            languageContext: KeyboardLanguageContext(language: languages.selectedLanguage)
+        )
+        let secondaryAction: KeyAction
+        if case .keyStroke(let stroke) = base.leftClickAction,
+            stroke.modifiers.isEmpty, KeyboardLayoutTranslator.isPrintable(stroke.key)
+        {
+            let shifted = KeyAction.keyStroke(KeyStroke(stroke.key, modifiers: [.shift]))
+            secondaryAction =
+                (base.rightClickAction.isNone || base.rightClickAction == shifted)
+                ? shifted : base.rightClickAction
+        }
+        else {
+            secondaryAction = base.rightClickAction
+        }
+        let resolved = KeyActionResolver.action(
+            for: hold.trigger,
+            primaryAction: base.leftClickAction,
+            secondaryAction: secondaryAction,
+            latchedModifiers: hold.latchedModifiers,
+            physicalModifiers: keyboard.heldModifiers,
+            isCapsLockEnabled: keyboard.isCapsLockEnabled,
+            primaryTitle: base.title
+        )
+        guard case .keyStroke(let stroke) = resolved else { return nil }
         return stroke.modifiers
     }
 }

@@ -263,7 +263,10 @@ final class AlwaysOnTopWindowController {
 
     private func updateWindowDimensions(for panel: AlwaysOnTopPanel, fallback: CGSize) {
         updateChildWindows()
-        windowDimensions.size = panel.contentSize(fallback: fallback)
+        let nextSize = panel.contentSize(fallback: fallback)
+        if windowDimensions.size != nextSize {
+            windowDimensions.size = nextSize
+        }
     }
 
     private func publishWindowState(for panel: AlwaysOnTopPanel, fallback: CGSize) {

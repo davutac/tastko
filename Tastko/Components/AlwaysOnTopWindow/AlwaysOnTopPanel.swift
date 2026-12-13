@@ -236,6 +236,9 @@ final class AlwaysOnTopPanel: NSPanel, NSWindowDelegate {
         guard event.shouldUseDefaultKeyboardWindowCursor else {
             return
         }
+        guard event.type == .cursorUpdate || NSCursor.current !== NSCursor.arrow else {
+            return
+        }
 
         if let contentView,
             contentView.bounds.contains(contentView.convert(event.locationInWindow, from: nil))

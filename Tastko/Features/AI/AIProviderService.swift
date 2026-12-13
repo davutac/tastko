@@ -61,7 +61,7 @@ final class AIProviderService {
                 settings.activeProvider =
                     adapters[.apple] == nil ? nil : AIProviderID.apple.rawValue
             }
-            try context.save()
+            if context.hasChanges { try context.save() }
             activeProvider = settings.activeProvider.flatMap(AIProviderID.init(rawValue:))
             for configuration in configurations {
                 guard let provider = AIProviderID(rawValue: configuration.providerID) else {
@@ -277,7 +277,7 @@ final class AIProviderService {
         else {
             throw AIProviderError.unavailableSelection
         }
-        let task = Task.detached {
+        let task = Task.detached(priority: .userInitiated) {
             try await withAIDeadline(seconds: request.timeout) {
                 let text = try await adapter.generate(
                     request: request,

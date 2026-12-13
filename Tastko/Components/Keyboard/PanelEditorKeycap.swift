@@ -18,6 +18,7 @@ struct PanelEditorKeycap: View {
             cornerRadius: corners.radius * scale,
             frameInset: keyInset
         )
+        let foreground = KeyboardPalette.imported(button.foregroundColor)
 
         KeycapSurface(
             shape: keyShape,
@@ -32,9 +33,7 @@ struct PanelEditorKeycap: View {
                     .font(KeyboardDesign.Typography.key(size: button.fontSize * scale))
                     .lineLimit(1)
                     .minimumScaleFactor(0.45)
-                    .foregroundStyle(
-                        KeyboardPalette.imported(button.foregroundColor) ?? palette.label
-                    )
+                    .foregroundStyle(foreground ?? palette.label)
                     .padding(max(3, 4 * scale))
                     .padding(.leading, labelLeadingInset)
                     .keycapLabelInset(isPressed: isPressed)
@@ -44,10 +43,7 @@ struct PanelEditorKeycap: View {
                     Text(secondaryTitle)
                         .font(KeyboardDesign.Typography.secondaryKey(scale: scale))
                         .lineLimit(1)
-                        .foregroundStyle(
-                            KeyboardPalette.imported(button.foregroundColor)
-                                ?? palette.secondaryLabel
-                        )
+                        .foregroundStyle(foreground ?? palette.secondaryLabel)
                         .padding(.top, max(2, 3 * scale))
                         .padding(.trailing, max(3, 4 * scale))
                 }

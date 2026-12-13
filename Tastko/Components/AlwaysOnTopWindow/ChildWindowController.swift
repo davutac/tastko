@@ -39,15 +39,23 @@ final class ChildWindowController {
         let fitsContentWidth: Bool
         let fitsContentHeight: Bool
         switch configuration.size {
-        case .content, .parentWidth(height: nil):
+        case .content:
             (fitsContentWidth, fitsContentHeight) = (true, true)
-        case .contentWidth: (fitsContentWidth, fitsContentHeight) = (true, false)
-        default: (fitsContentWidth, fitsContentHeight) = (false, false)
+        case .parentWidth(height: nil):
+            (fitsContentWidth, fitsContentHeight) = (false, true)
+        case .contentWidth:
+            (fitsContentWidth, fitsContentHeight) = (true, false)
+        default:
+            (fitsContentWidth, fitsContentHeight) = (false, false)
         }
-        panel.title = configuration.title
-        panel.hasShadow = style.hasShadow
-        panel.alphaValue = style.opacity.isFinite ? min(1, max(0, style.opacity)) : 1
-        panel.ignoresMouseEvents = configuration.ignoresMouseEvents
+        let tracksContentSize = fitsContentWidth || fitsContentHeight
+        if panel.title != configuration.title { panel.title = configuration.title }
+        if panel.hasShadow != style.hasShadow { panel.hasShadow = style.hasShadow }
+        let clampedAlpha = style.opacity.isFinite ? min(1, max(0, style.opacity)) : 1
+        if panel.alphaValue != clampedAlpha { panel.alphaValue = clampedAlpha }
+        if panel.ignoresMouseEvents != configuration.ignoresMouseEvents {
+            panel.ignoresMouseEvents = configuration.ignoresMouseEvents
+        }
         if !configuration.passesThroughEmptyArea || configuration.ignoresMouseEvents {
             mousePassthrough = nil
         }
@@ -59,11 +67,15 @@ final class ChildWindowController {
                 .onGeometryChange(for: CGSize.self) { proxy in
                     proxy.size
                 } action: { [weak self] size in
-                    guard fitsContentWidth, size.width.isFinite, size.height.isFinite,
+                    guard tracksContentSize, size.width.isFinite, size.height.isFinite,
                         size.width > 0, size.height > 0
                     else { return }
                     Task { @MainActor [weak self] in
-                        guard let self, self.contentSize != size else { return }
+                        guard let self else { return }
+                        let relevantChanged =
+                            (fitsContentWidth && self.contentSize.width != size.width)
+                            || (fitsContentHeight && self.contentSize.height != size.height)
+                        guard relevantChanged else { return }
                         self.contentSize = size
                         if let parent = self.panel.parent { self.synchronize(with: parent) }
                     }
@@ -82,15 +94,33 @@ final class ChildWindowController {
     // MARK: - Lifecycle
     func synchronize(with parent: NSWindow) {
         guard isPresented, parent.isVisible else { return }
-        panel.level = parent.level
-        panel.collectionBehavior = parent.collectionBehavior
-        panel.hidesOnDeactivate = parent.hidesOnDeactivate
+        if panel.level != parent.level { panel.level = parent.level }
+        if panel.collectionBehavior != parent.collectionBehavior {
+            panel.collectionBehavior = parent.collectionBehavior
+        }
+        if panel.hidesOnDeactivate != parent.hidesOnDeactivate {
+            panel.hidesOnDeactivate = parent.hidesOnDeactivate
+        }
         if panel.parent !== parent { parent.addChildWindow(panel, ordered: .above) }
-        dimensions.parentSize = parent.frame.size
+        if dimensions.parentSize != parent.frame.size {
+            dimensions.parentSize = parent.frame.size
+        }
         let frame = configuration.frame(relativeTo: parent.frame, contentSize: contentSize)
-        panel.setFrame(frame, display: true)
-        host.frame = CGRect(origin: .zero, size: frame.size)
-        dimensions.size = frame.size
+        if panel.frame != frame {
+            if panel.frame.size == frame.size {
+                panel.setFrameOrigin(frame.origin)
+            }
+            else {
+                panel.setFrame(frame, display: false)
+                host.frame = CGRect(origin: .zero, size: frame.size)
+            }
+        }
+        else if host.frame.size != frame.size {
+            host.frame = CGRect(origin: .zero, size: frame.size)
+        }
+        if dimensions.size != frame.size {
+            dimensions.size = frame.size
+        }
         if !panel.isVisible { panel.orderFrontRegardless() }
         if configuration.passesThroughEmptyArea && !configuration.ignoresMouseEvents {
             if mousePassthrough == nil {

@@ -1,11 +1,23 @@
 import AppKit
+import Observation
 import SwiftUI
+
+// MARK: - HotCornerProgressModel
+@Observable
+@MainActor
+private final class HotCornerProgressModel {
+    var progress: HotCornerProgress
+
+    init(progress: HotCornerProgress) {
+        self.progress = progress
+    }
+}
 
 // MARK: - HotCornerIndicatorController
 @MainActor
 final class HotCornerIndicatorController {
     private var panel: HotCornerIndicatorPanel?
-    private var hostingView: NSHostingView<HotCornerProgressView>?
+    private var model: HotCornerProgressModel?
 
     // MARK: - Progress
     func update(_ progress: HotCornerProgress?) {
@@ -21,16 +33,16 @@ final class HotCornerIndicatorController {
             y: progress.screenFrame.minY + 12
         )
         if panel.frame.origin != origin { panel.setFrameOrigin(origin) }
-        hostingView?.rootView = HotCornerProgressView(progress: progress)
+        if model?.progress != progress { model?.progress = progress }
         if !panel.isVisible { panel.orderFrontRegardless() }
     }
 
     // MARK: - Panel
     private func makePanel(progress: HotCornerProgress) -> HotCornerIndicatorPanel {
         let panel = HotCornerIndicatorPanel()
-        let hostingView = NSHostingView(rootView: HotCornerProgressView(progress: progress))
-        panel.contentView = hostingView
-        self.hostingView = hostingView
+        let model = HotCornerProgressModel(progress: progress)
+        panel.contentView = NSHostingView(rootView: HotCornerProgressView(model: model))
+        self.model = model
         self.panel = panel
         return panel
     }
@@ -61,23 +73,24 @@ final class HotCornerIndicatorPanel: NSPanel {
 
 // MARK: - HotCornerProgressView
 private struct HotCornerProgressView: View {
-    let progress: HotCornerProgress
+    let model: HotCornerProgressModel
 
     // MARK: - Body
     var body: some View {
-        HotCornerProgressRing(progress: progress)
+        HotCornerProgressRing(model: model)
             .keyboardTheme()
     }
 }
 
 // MARK: - HotCornerProgressRing
 private struct HotCornerProgressRing: View {
-    let progress: HotCornerProgress
+    let model: HotCornerProgressModel
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.keyboardPalette) private var palette
 
     // MARK: - Body
     var body: some View {
+        let progress = model.progress
         ZStack {
             Circle().fill(palette.chassis)
             Circle().stroke(palette.border, lineWidth: 1)

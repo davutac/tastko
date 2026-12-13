@@ -39,45 +39,36 @@ struct MainWindowContent: View {
 
     // MARK: - Expanded Content
     private var expandedContent: some View {
-        VStack(alignment: .leading, spacing: 0) {
+        let panel = selectedPanel
+        let scale = toolbarScale(for: panel)
+
+        return VStack(alignment: .leading, spacing: 0) {
             AppTitlebar(
                 close: hide,
                 minimize: minimize
             ) {
                 PanelEditorPanelPickerMenu(
                     profiles: profileStore.profiles,
-                    selectedPanel: selectedPanel,
+                    selectedPanel: panel,
                     selectPanel: selectPanel,
                     reload: reloadProfilesAndWindow
                 )
             }
             .zIndex(2)
 
-            FunctionToolbarView(scale: functionToolbarScale)
-                .frame(
-                    height: PanelEditorWindowMetrics.functionToolbarBaseHeight
-                        * functionToolbarScale
-                )
-                .frame(
-                    height: PanelEditorWindowMetrics.functionToolbarBaseHeight
-                        * functionToolbarScale * floatingWindowController.functionToolbarProgress,
-                    alignment: .bottom
-                )
-                .clipped()
-                .allowsHitTesting(floatingWindowController.functionToolbarProgress == 1)
-                .accessibilityHidden(floatingWindowController.functionToolbarProgress < 1)
+            FunctionToolbarRow(scale: scale)
 
             KeyboardStatusView(
-                profileError: selectedPanel == nil ? nil : profileStore.errorDescription,
+                profileError: panel == nil ? nil : profileStore.errorDescription,
                 reloadProfiles: reloadProfilesAndWindow
             )
             .zIndex(1)
 
-            panelContent
+            panelContent(panel)
                 .frame(maxWidth: .infinity)
                 .frame(
-                    height: selectedPanel.map {
-                        $0.layoutBounds.height * functionToolbarScale
+                    height: panel.map {
+                        $0.layoutBounds.height * scale
                             + PanelEditorWindowMetrics.panelPadding
                     }
                 )
@@ -85,31 +76,37 @@ struct MainWindowContent: View {
         }
         .frame(maxHeight: .infinity, alignment: .bottom)
         .onAppear {
-            reloadProfiles()
+            if profileStore.profiles.isEmpty {
+                reloadProfiles()
+            }
+            else {
+                repairSelection()
+                profileStore.reloadIfChangedInBackground { repairSelection() }
+            }
         }
-        .onChange(of: profileStore.panels.map(\.id)) {
+        .onChange(of: profileStore.panelIDs) {
             repairSelection()
         }
         .onReceive(
             NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)
         ) { _ in
-            reloadProfiles()
+            profileStore.reloadIfChangedInBackground { repairSelection() }
         }
     }
 
     // MARK: - Panel Content
-    private var functionToolbarScale: CGFloat {
-        guard let selectedPanel else { return 1 }
+    private func toolbarScale(for panel: PanelEditorPanel?) -> CGFloat {
+        guard let panel else { return 1 }
         return PanelEditorWindowMetrics.keyboardScale(
-            for: selectedPanel.layoutBounds.size,
+            for: panel.layoutBounds.size,
             width: windowDimensions.size.width
         )
     }
 
     @ViewBuilder
-    private var panelContent: some View {
-        if let selectedPanel {
-            PanelEditorLayoutView(panel: selectedPanel)
+    private func panelContent(_ panel: PanelEditorPanel?) -> some View {
+        if let panel {
+            PanelEditorLayoutView(panel: panel)
                 .padding(KeyboardDesign.Metrics.panelInset)
         }
         else {
@@ -172,16 +169,12 @@ struct MainWindowContent: View {
 
     // MARK: - Selection
     private var selectedPanel: PanelEditorPanel? {
-        guard
-            let selectedPanelIdentifier,
-            let selectedPanel = profileStore.panels.first(where: {
-                $0.id == selectedPanelIdentifier
-            })
-        else {
-            return profileStore.panels.first
+        if let selectedPanelIdentifier,
+            let selectedPanel = profileStore.panel(withID: selectedPanelIdentifier)
+        {
+            return selectedPanel
         }
-
-        return selectedPanel
+        return profileStore.panels.first
     }
 
     private func selectPanel(_ panel: PanelEditorPanel) {
@@ -191,12 +184,10 @@ struct MainWindowContent: View {
     }
 
     private func repairSelection() {
-        guard let selectedPanel else {
-            selectedPanelIdentifier = nil
-            return
+        let nextID = selectedPanel?.id
+        if selectedPanelIdentifier != nextID {
+            selectedPanelIdentifier = nextID
         }
-
-        selectedPanelIdentifier = selectedPanel.id
     }
 
     private func reloadProfiles() {
@@ -207,5 +198,30 @@ struct MainWindowContent: View {
     private func reloadProfilesAndWindow() {
         reloadProfiles()
         floatingWindowController.updateSettings()
+    }
+}
+
+// MARK: - FunctionToolbarRow
+/// Isolates `functionToolbarProgress` animation frames from `MainWindowContent` and avoids
+/// mounting `FunctionToolbarView` while collapsed (`progress == 0`).
+private struct FunctionToolbarRow: View {
+    @Environment(\.floatingWindowController) private var floatingWindowController
+
+    let scale: CGFloat
+
+    // MARK: - Body
+    var body: some View {
+        let progress = floatingWindowController.functionToolbarProgress
+        let baseHeight = PanelEditorWindowMetrics.functionToolbarBaseHeight * scale
+        Group {
+            if progress > 0 {
+                FunctionToolbarView(scale: scale)
+                    .frame(height: baseHeight)
+                    .frame(height: baseHeight * progress, alignment: .bottom)
+                    .clipped()
+                    .allowsHitTesting(progress == 1)
+                    .accessibilityHidden(progress < 1)
+            }
+        }
     }
 }

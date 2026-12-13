@@ -44,6 +44,8 @@ final class SwipeTypingController {
     @ObservationIgnored private var panel: PanelEditorPanel?
     @ObservationIgnored private var prepared: Prepared?
     @ObservationIgnored private var vocabularies: [String: SwipeVocabulary?] = [:]
+    @ObservationIgnored private var preloadTasks: [String: Task<Void, Never>] = [:]
+    @ObservationIgnored private var usesBundledVocabulary: Bool
     @ObservationIgnored private var press: Press?
 
     // MARK: - State
@@ -78,15 +80,14 @@ final class SwipeTypingController {
             KeyboardLanguageService.shared.keyLabels.label(for: KeyStroke(key))
                 .flatMap { SwipeTypingController.letter(fromLabel: $0.title) }
         },
-        vocabulary: @escaping (String) -> SwipeVocabulary? = {
-            SwipeVocabulary(languageCode: $0)
-        }
+        vocabulary: ((String) -> SwipeVocabulary?)? = nil
     ) {
         self.enabled = enabled
         self.inputAllowed = inputAllowed
         self.language = language
         self.letter = letter
-        self.loadVocabulary = vocabulary
+        self.usesBundledVocabulary = vocabulary == nil
+        self.loadVocabulary = vocabulary ?? { SwipeVocabulary(languageCode: $0) }
     }
 
     // MARK: - Panel
@@ -97,7 +98,69 @@ final class SwipeTypingController {
         self.panel = panel
         // A reloaded profile keeps its panel's ID, so its keys are read again.
         prepared = nil
-        _ = current()
+        guard let panel, enabled(), let language = language() else { return }
+        if usesBundledVocabulary {
+            preloadBundledVocabulary(for: panel, language: language)
+        }
+        else {
+            _ = current()
+        }
+    }
+
+    /// Loads the bundled model and prebuilds its layout index off the main actor so startup
+    /// and language switches never stall UI rendering.
+    private func preloadBundledVocabulary(
+        for panel: PanelEditorPanel,
+        language: (id: String, code: String)
+    ) {
+        guard let modelLanguage = SwipeVocabulary.language(for: language.code) else { return }
+        if let existing = vocabularies[modelLanguage] {
+            if let vocabulary = existing,
+                let map = keyMap(for: panel, alphabet: vocabulary.alphabet)
+            {
+                prepared = Prepared(
+                    panelID: panel.id,
+                    languageID: language.id,
+                    map: map,
+                    vocabulary: vocabulary
+                )
+                let decoder = vocabulary.decoder
+                let keys = map.keys
+                Task.detached(priority: .utility) {
+                    decoder.prepare(keys: keys)
+                }
+            }
+            return
+        }
+        guard preloadTasks[modelLanguage] == nil else { return }
+        let targetPanel = panel
+        let targetLanguageID = language.id
+        preloadTasks[modelLanguage] = Task { [weak self] in
+            let loaded = await Task.detached(priority: .utility) {
+                SwipeVocabulary(languageCode: modelLanguage)
+            }.value
+            guard let self else { return }
+            self.preloadTasks[modelLanguage] = nil
+            if self.vocabularies[modelLanguage] == nil {
+                self.vocabularies[modelLanguage] = loaded
+            }
+            guard let loaded,
+                self.panel?.id == targetPanel.id,
+                self.language()?.id == targetLanguageID,
+                let map = self.keyMap(for: targetPanel, alphabet: loaded.alphabet)
+            else { return }
+            self.prepared = Prepared(
+                panelID: targetPanel.id,
+                languageID: targetLanguageID,
+                map: map,
+                vocabulary: loaded
+            )
+            let decoder = loaded.decoder
+            let keys = map.keys
+            Task.detached(priority: .utility) {
+                decoder.prepare(keys: keys)
+            }
+        }
     }
 
     /// The shown panel's letter keys and vocabulary for the selected language, rebuilt when
@@ -170,7 +233,8 @@ final class SwipeTypingController {
         cancel()
         guard enabled(), case .keyStroke(let stroke) = action,
             stroke.modifiers.intersection([.command, .control, .option, .function]).isEmpty,
-            inputAllowed(), let current = current(), current.map.letter(for: buttonID) != nil
+            let current = current(), current.map.letter(for: buttonID) != nil,
+            inputAllowed()
         else { return false }
         press = Press(
             buttonID: buttonID,
@@ -183,24 +247,34 @@ final class SwipeTypingController {
 
     /// The pointer moved while `buttonID` is pressed. True once the press is a swipe.
     func move(buttonID: String, to point: CGPoint, time: TimeInterval) -> Bool {
-        guard var press, press.buttonID == buttonID else { return false }
-        press.stroke.add(point, at: time)
-        if press.isSwiping {
+        guard press?.buttonID == buttonID else { return false }
+        // Mutate `press` in place so `stroke.points` and `stroke.times` remain uniquely referenced.
+        press!.stroke.add(point, at: time)
+        if press!.isSwiping {
             trail.append(point)
+            return true
         }
-        else if let origin = press.stroke.points.first,
-            hypot(point.x - origin.x, point.y - origin.y) > press.map.keys.pitch.width
-        {
-            press.isSwiping = true
-            trail = press.stroke.points
+        if let origin = press!.stroke.points.first {
+            let dx = point.x - origin.x
+            let dy = point.y - origin.y
+            let pitchW = press!.map.keys.pitch.width
+            if dx * dx + dy * dy > pitchW * pitchW {
+                press!.isSwiping = true
+                trail = Array(press!.stroke.points)
+                return true
+            }
         }
-        self.press = press
-        return press.isSwiping
+        return false
     }
 
     /// Whether `buttonID`'s press is under way, as a swipe or one that may become one.
     func isTracking(_ buttonID: String) -> Bool {
         press?.buttonID == buttonID
+    }
+
+    /// Whether `buttonID`'s press has already crossed the threshold into a swipe.
+    func isSwiping(_ buttonID: String) -> Bool {
+        press?.buttonID == buttonID && press?.isSwiping == true
     }
 
     /// The pointer was released at `point`. `previous` is the word before the cursor, which
@@ -213,20 +287,23 @@ final class SwipeTypingController {
     ) -> SwipeOutcome {
         guard var press, press.buttonID == buttonID else { return .notSwiped }
         self.press = nil
-        trail = []
+        if !trail.isEmpty { trail = [] }
         guard press.isSwiping else { return .notSwiped }
         press.stroke.add(point, at: time)
+        let slidLetter = slidTapLetter(press)
+        let nearLetters = press.map.isNearLetters(point)
+        guard slidLetter != nil || nearLetters else { return .nothing }
         let readings = press.vocabulary.readings(
             press.stroke,
             keys: press.map.keys,
             previous: previous
         )
-        if let letter = slidTapLetter(press),
+        if let letter = slidLetter,
             readings.first.map({ !Self.word($0, startsAndEndsWith: letter) }) ?? true
         {
             return .tap
         }
-        guard press.map.isNearLetters(point), !readings.isEmpty else { return .nothing }
+        guard nearLetters, !readings.isEmpty else { return .nothing }
         return .words(readings.map { press.vocabulary.spelling(of: $0, after: previous) })
     }
 
@@ -246,8 +323,11 @@ final class SwipeTypingController {
             press.map.letterKey(at: last) == down
         else { return nil }
         let reach = press.map.keys.pitch.width * Self.slidTapReach
-        guard points.allSatisfy({ hypot($0.x - first.x, $0.y - first.y) <= reach }) else {
-            return nil
+        let reachSq = reach * reach
+        for p in points {
+            let dx = p.x - first.x
+            let dy = p.y - first.y
+            if dx * dx + dy * dy > reachSq { return nil }
         }
         return down.letter
     }
@@ -255,12 +335,18 @@ final class SwipeTypingController {
     /// Whether `word` begins and ends on `letter`'s key ("lol" on l): a word a swipe that comes
     /// back to its key can mean.
     nonisolated static func word(_ word: String, startsAndEndsWith letter: Character) -> Bool {
-        func base(_ character: Character?) -> Character? {
-            character.flatMap {
-                String($0).lowercased().decomposedStringWithCanonicalMapping.first
+        guard word.utf8.count >= 2, word.index(after: word.startIndex) < word.endIndex else {
+            return false
+        }
+        @inline(__always) func base(_ character: Character?) -> Character? {
+            guard let character else { return nil }
+            if let ascii = character.asciiValue {
+                let lower = (ascii >= 65 && ascii <= 90) ? ascii + 32 : ascii
+                return Character(Unicode.Scalar(lower))
             }
+            return String(character).lowercased().decomposedStringWithCanonicalMapping.first
         }
         let key = base(letter)
-        return word.count > 1 && base(word.first) == key && base(word.last) == key
+        return base(word.first) == key && base(word.last) == key
     }
 }

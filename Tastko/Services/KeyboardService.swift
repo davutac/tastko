@@ -67,15 +67,21 @@ final class KeyboardService {
 
     // MARK: - Modifier State
     /// One-shot modifiers that apply to the next key.
-    var latchedModifiers: Set<ModifierKey> { Set(synthesizer.modifiers.latched) }
+    var latchedModifiers: Set<ModifierKey> { synthesizer.latchedModifiers }
 
     /// Modifiers held physically, plus Fn while Tastko holds it.
     var heldModifiers: Set<ModifierKey> {
-        physicalKeyboard.modifiers
-            .union(synthesizer.modifiers.isFunctionHeld ? [.function] : [])
+        let physical = physicalKeyboard.modifiers
+        return synthesizer.isFunctionHeld ? physical.union([.function]) : physical
     }
 
-    var effectiveModifiers: Set<ModifierKey> { latchedModifiers.union(heldModifiers) }
+    var effectiveModifiers: Set<ModifierKey> {
+        let latched = latchedModifiers
+        let held = heldModifiers
+        if latched.isEmpty { return held }
+        if held.isEmpty { return latched }
+        return latched.union(held)
+    }
 
     var isCapsLockEnabled: Bool { physicalKeyboard.isCapsLockEnabled }
 
@@ -236,12 +242,12 @@ final class KeyboardService {
             guard !isScreenLocked else {
                 throw KeyboardServiceError.deliveryFailed("Predictions are paused while locked.")
             }
-            typingObserver?.prepareForInput()
             if count > 0 {
                 typingObserver?.resetTypingSession()
                 try eventPoster.replacePrefix(count, with: text, to: target)
             }
             else if !text.isEmpty {
+                typingObserver?.prepareForInput()
                 try eventPoster.postText(text, to: target)
                 typingObserver?.didPostText(text)
             }
@@ -321,15 +327,15 @@ final class KeyboardService {
     }
 
     private func recordSuccess(_ receipt: KeyboardDeliveryReceipt) -> KeyboardDeliveryReceipt {
-        lastError = nil
+        if lastError != nil { lastError = nil }
         guard !isScreenLocked else {
-            lastReceipt = nil
+            if lastReceipt != nil { lastReceipt = nil }
             return KeyboardDeliveryReceipt(
                 method: receipt.method,
                 summary: "Lock-screen input; acceptance unverified"
             )
         }
-        lastReceipt = receipt
+        if lastReceipt != receipt { lastReceipt = receipt }
         inputDidChange?()
         return receipt
     }
@@ -337,7 +343,7 @@ final class KeyboardService {
     private func recordFailure(_ error: any Error) -> KeyboardServiceError {
         typingObserver?.resetTypingSession()
         let serviceError = KeyboardServiceError(error)
-        lastError = serviceError
+        if lastError != serviceError { lastError = serviceError }
         return serviceError
     }
 }

@@ -13,6 +13,9 @@ final class CustomButtonSoundStore {
     private let directory: URL
     private let preference: Defaults.Key<StoredButtonSound?>
     private let maximumDuration: TimeInterval
+    private var cachedRawPreference: Data?
+    private var hasCachedFileURL = false
+    private var cachedFileURL: URL?
 
     // MARK: - Initialization
     init(
@@ -31,13 +34,36 @@ final class CustomButtonSoundStore {
 
     // MARK: - Saved Sound
     var fileURL: URL? {
-        guard let sound = Defaults[preference],
+        // `Defaults` stores Codable values as JSON `Data` or UTF-8 `String` in `suite`.
+        // Checking the raw value avoids `JSONDecoder` + `NSString` bridging on every keypress.
+        let raw = rawPreferenceBytes()
+        if hasCachedFileURL, raw == cachedRawPreference {
+            return cachedFileURL
+        }
+        let resolved: URL?
+        if let sound = Defaults[preference],
             !sound.fileName.isEmpty,
             sound.fileName != ".",
             sound.fileName != "..",
+            !sound.fileName.contains("/"),
             sound.fileName == (sound.fileName as NSString).lastPathComponent
-        else { return nil }
-        return directory.appending(path: sound.fileName)
+        {
+            resolved = directory.appending(path: sound.fileName)
+        }
+        else {
+            resolved = nil
+        }
+        cachedRawPreference = raw
+        cachedFileURL = resolved
+        hasCachedFileURL = true
+        return resolved
+    }
+
+    private func rawPreferenceBytes() -> Data? {
+        let obj = preference.suite.object(forKey: preference.name)
+        if let data = obj as? Data { return data }
+        if let string = obj as? String { return Data(string.utf8) }
+        return nil
     }
 
     // MARK: - Import
@@ -47,6 +73,13 @@ final class CustomButtonSoundStore {
             if hasAccess { source.stopAccessingSecurityScopedResource() }
         }
 
+        // Validate audio readability and duration before copying large files on disk.
+        let sourcePlayer = try AVAudioPlayer(contentsOf: source)
+        guard sourcePlayer.prepareToPlay() else { throw ImportError.unreadableAudio }
+        guard sourcePlayer.duration <= maximumDuration else {
+            throw ImportError.tooLong(maximumDuration)
+        }
+
         let fileManager = FileManager.default
         try fileManager.createDirectory(at: directory, withIntermediateDirectories: true)
         let destination = directory.appending(path: UUID().uuidString)
@@ -54,11 +87,6 @@ final class CustomButtonSoundStore {
 
         do {
             try fileManager.copyItem(at: source, to: destination)
-            let player = try AVAudioPlayer(contentsOf: destination)
-            guard player.prepareToPlay() else { throw ImportError.unreadableAudio }
-            guard player.duration <= maximumDuration else {
-                throw ImportError.tooLong(maximumDuration)
-            }
         }
         catch {
             try? fileManager.removeItem(at: destination)
@@ -70,6 +98,7 @@ final class CustomButtonSoundStore {
             fileName: destination.lastPathComponent,
             displayName: source.lastPathComponent
         )
+        hasCachedFileURL = false
         if let previousURL {
             try? fileManager.removeItem(at: previousURL)
         }

@@ -21,13 +21,15 @@ nonisolated final class TypingDecoderModel: @unchecked Sendable {
     let characters: [Character]
     let baseCodes: [UInt8]
     let apostropheCode: UInt8?
+    let asciiCodes: [UInt8]
+    private let characterUTF8: [[UInt8]]
     private let base: UnsafeRawPointer
-    private let offsetsAt: Int
-    private let unigramAt: Int
-    private let pairRowsAt: Int
-    private let pairWordsAt: Int
-    private let pairCostsAt: Int
-    private let blobAt: Int
+    private let offsetsPtr: UnsafePointer<UInt32>
+    private let unigramPtr: UnsafePointer<UInt8>
+    private let pairRowsPtr: UnsafePointer<UInt32>
+    private let pairWordsPtr: UnsafePointer<UInt32>
+    private let pairCostsPtr: UnsafePointer<UInt8>
+    private let blobPtr: UnsafePointer<UInt8>
 
     // MARK: - Loading
     init?(url: URL) {
@@ -59,6 +61,8 @@ nonisolated final class TypingDecoderModel: @unchecked Sendable {
         var codes: [Character: UInt8] = [:]
         var characters = [Character](repeating: " ", count: letters + 1)
         var baseCodes = [UInt8](repeating: 0, count: letters + 1)
+        var asciiCodes = [UInt8](repeating: 0, count: 128)
+        var characterUTF8 = [[UInt8]](repeating: [], count: letters + 1)
         for i in 0..<letters {
             let at = 28 + 8 * i
             guard let scalar = Unicode.Scalar(u32(at)) else {
@@ -71,9 +75,14 @@ nonisolated final class TypingDecoderModel: @unchecked Sendable {
                 munmap(mapped, size)
                 return nil
             }
-            codes[Character(scalar)] = UInt8(code)
-            characters[code] = Character(scalar)
+            let character = Character(scalar)
+            codes[character] = UInt8(code)
+            characters[code] = character
             baseCodes[code] = baseCode
+            if scalar.value < 128 {
+                asciiCodes[Int(scalar.value)] = UInt8(code)
+            }
+            characterUTF8[code] = Array(String(scalar).utf8)
         }
         let offsetsAt = 28 + 8 * letters
         let unigramAt = offsetsAt + 4 * (words + 1)
@@ -93,14 +102,16 @@ nonisolated final class TypingDecoderModel: @unchecked Sendable {
         self.characters = characters
         self.baseCodes = baseCodes
         self.apostropheCode = codes["'"]
+        self.asciiCodes = asciiCodes
+        self.characterUTF8 = characterUTF8
         self.wordCount = words
         self.bigramCount = bigrams
-        self.offsetsAt = offsetsAt
-        self.unigramAt = unigramAt
-        self.pairRowsAt = rowsAt
-        self.pairWordsAt = pairWordsAt
-        self.pairCostsAt = pairCostsAt
-        self.blobAt = blobAt
+        self.offsetsPtr = base.advanced(by: offsetsAt).assumingMemoryBound(to: UInt32.self)
+        self.unigramPtr = base.advanced(by: unigramAt).assumingMemoryBound(to: UInt8.self)
+        self.pairRowsPtr = base.advanced(by: rowsAt).assumingMemoryBound(to: UInt32.self)
+        self.pairWordsPtr = base.advanced(by: pairWordsAt).assumingMemoryBound(to: UInt32.self)
+        self.pairCostsPtr = base.advanced(by: pairCostsAt).assumingMemoryBound(to: UInt8.self)
+        self.blobPtr = base.advanced(by: blobAt).assumingMemoryBound(to: UInt8.self)
     }
 
     deinit {
@@ -109,39 +120,67 @@ nonisolated final class TypingDecoderModel: @unchecked Sendable {
 
     // MARK: - Words
     @inline(__always) private func start(_ i: Int) -> Int {
-        Int(base.loadUnaligned(fromByteOffset: offsetsAt + 4 * i, as: UInt32.self))
+        Int(offsetsPtr[i])
     }
 
-    @inline(__always) func length(_ i: Int) -> Int { start(i + 1) - start(i) }
+    @inline(__always) func length(_ i: Int) -> Int { Int(offsetsPtr[i &+ 1]) &- Int(offsetsPtr[i]) }
 
     /// The word's byte at `depth`, or -1 past its end.
     @inline(__always) func byte(_ i: Int, _ depth: Int) -> Int {
-        let s = start(i)
-        guard depth < start(i + 1) - s else { return -1 }
-        return Int(base.load(fromByteOffset: blobAt + s + depth, as: UInt8.self))
+        let s = Int(offsetsPtr[i])
+        guard depth < Int(offsetsPtr[i &+ 1]) &- s else { return -1 }
+        return Int(blobPtr[s &+ depth])
     }
 
     func word(_ i: Int) -> String {
-        let s = start(i)
-        return String(
-            (s..<start(i + 1)).map {
-                characters[Int(base.load(fromByteOffset: blobAt + $0, as: UInt8.self))]
-            }
-        )
+        let s = Int(offsetsPtr[i])
+        let e = Int(offsetsPtr[i &+ 1])
+        var utf8: [UInt8] = []
+        utf8.reserveCapacity((e &- s) &* 2)
+        for pos in s..<e {
+            let code = Int(blobPtr[pos])
+            utf8.append(contentsOf: characterUTF8[code])
+        }
+        return String(decoding: utf8, as: UTF8.self)
     }
 
     /// The word's letter codes, read in place from the mapped file (Swipe typing reads
     /// thousands a swipe).
     @inline(__always) func withCodes<R>(_ i: Int, _ body: (UnsafeRawBufferPointer) -> R) -> R {
-        let s = start(i)
+        let s = Int(offsetsPtr[i])
         return body(
-            UnsafeRawBufferPointer(start: base.advanced(by: blobAt + s), count: start(i + 1) - s)
+            UnsafeRawBufferPointer(start: blobPtr.advanced(by: s), count: Int(offsetsPtr[i &+ 1]) &- s)
+        )
+    }
+
+    @inline(__always) func withCodeBytes<R>(
+        _ i: Int,
+        _ body: (UnsafeBufferPointer<UInt8>) -> R
+    ) -> R {
+        let s = Int(offsetsPtr[i])
+        return body(
+            UnsafeBufferPointer(start: blobPtr.advanced(by: s), count: Int(offsetsPtr[i &+ 1]) &- s)
         )
     }
 
     /// The word's letter codes, or nil when it has a letter the model doesn't.
     func encode(_ word: String) -> [UInt8]? {
         var out: [UInt8] = []
+        out.reserveCapacity(word.utf8.count)
+        var isAllASCII = true
+        for b in word.utf8 {
+            if b < 128 {
+                let code = asciiCodes[Int(b)]
+                guard code != 0 else { return nil }
+                out.append(code)
+            }
+            else {
+                isAllASCII = false
+                break
+            }
+        }
+        if isAllASCII { return out }
+        out.removeAll(keepingCapacity: true)
         for c in word {
             guard let code = codes[c] else { return nil }
             out.append(code)
@@ -150,48 +189,114 @@ nonisolated final class TypingDecoderModel: @unchecked Sendable {
     }
 
     // MARK: - Costs
-    /// -ln P(word), in nats.
-    @inline(__always) func unigramCost(_ i: Int) -> Double {
-        Double(base.load(fromByteOffset: unigramAt + i, as: UInt8.self)) / 8
+    /// Raw quantized unigram byte for fast bulk indexing.
+    @inline(__always) func unigramByte(_ i: Int) -> UInt8 {
+        unigramPtr[i]
     }
 
-    /// -ln P(b | a), in nats, when the pair is in the model.
-    func bigramCost(_ a: Int, _ b: Int) -> Double? {
-        guard a >= 0, a < wordCount else { return nil }
-        var lo = Int(base.loadUnaligned(fromByteOffset: pairRowsAt + 4 * a, as: UInt32.self))
-        let end = Int(base.loadUnaligned(fromByteOffset: pairRowsAt + 4 * (a + 1), as: UInt32.self))
-        guard lo <= end, end <= bigramCount else { return nil }
+    /// -ln P(word), in nats.
+    @inline(__always) func unigramCost(_ i: Int) -> Double {
+        Double(unigramPtr[i]) * 0.125
+    }
+
+    /// Pre-fetched bigram row bounds for word `a`, reusable across many candidate lookups.
+    @inline(__always) func bigramRow(for a: Int) -> (lo: Int, end: Int) {
+        guard a >= 0, a < wordCount else { return (0, 0) }
+        let lo = Int(pairRowsPtr[a])
+        let end = Int(pairRowsPtr[a &+ 1])
+        guard lo <= end, end <= bigramCount else { return (0, 0) }
+        return (lo, end)
+    }
+
+    /// -ln P(b | a), in nats, searching a pre-fetched bigram row for `a`.
+    @inline(__always) func bigramCost(inRow row: (lo: Int, end: Int), word b: Int) -> Double? {
+        var lo = row.lo
+        let end = row.end
+        guard lo < end else { return nil }
         var hi = end
         let target = UInt32(b)
         while lo < hi {
-            let mid = (lo + hi) / 2
-            if base.loadUnaligned(fromByteOffset: pairWordsAt + 4 * mid, as: UInt32.self) < target {
-                lo = mid + 1
+            let mid = (lo &+ hi) &>> 1
+            if pairWordsPtr[mid] < target {
+                lo = mid &+ 1
             }
             else {
                 hi = mid
             }
         }
-        guard lo < end,
-            base.loadUnaligned(fromByteOffset: pairWordsAt + 4 * lo, as: UInt32.self) == target
-        else { return nil }
-        return Double(base.load(fromByteOffset: pairCostsAt + lo, as: UInt8.self)) / 8
+        guard lo < end, pairWordsPtr[lo] == target else { return nil }
+        return Double(pairCostsPtr[lo]) * 0.125
+    }
+
+    /// -ln P(b | a), in nats, when the pair is in the model.
+    func bigramCost(_ a: Int, _ b: Int) -> Double? {
+        bigramCost(inRow: bigramRow(for: a), word: b)
     }
 
     // MARK: - Lookup
     func index(of word: String) -> Int? {
+        let utf8Count = word.utf8.count
+        guard utf8Count > 0 else { return nil }
+        if utf8Count <= 64 {
+            var isAllASCII = true
+            let asciiResult: Int? = withUnsafeTemporaryAllocation(of: UInt8.self, capacity: utf8Count) {
+                buf in
+                var i = 0
+                for b in word.utf8 {
+                    if b < 128 {
+                        let code = asciiCodes[Int(b)]
+                        guard code != 0 else { return nil }
+                        buf[i] = code
+                        i &+= 1
+                    }
+                    else {
+                        isAllASCII = false
+                        return nil
+                    }
+                }
+                return index(ofCodeBuffer: UnsafeBufferPointer(buf))
+            }
+            if isAllASCII { return asciiResult }
+        }
         guard let bytes = encode(word) else { return nil }
         return index(ofCodes: bytes)
     }
 
     func index(ofCodes bytes: [UInt8]) -> Int? {
+        bytes.withUnsafeBufferPointer { index(ofCodeBuffer: $0) }
+    }
+
+    private func index(ofCodeBuffer bytes: UnsafeBufferPointer<UInt8>) -> Int? {
+        let targetCount = bytes.count
+        let targetBase = bytes.baseAddress
         var lo = 0
         var hi = wordCount
-        for (depth, b) in bytes.enumerated() {
-            (lo, hi) = narrow(lo, hi, depth: depth, byte: Int(b))
-            if lo >= hi { return nil }
+        while lo < hi {
+            let mid = (lo &+ hi) &>> 1
+            let s = Int(offsetsPtr[mid])
+            let len = Int(offsetsPtr[mid &+ 1]) &- s
+            let minLen = min(len, targetCount)
+            var cmp: Int32 = 0
+            if minLen > 0, let targetBase {
+                cmp = memcmp(blobPtr.advanced(by: s), targetBase, minLen)
+            }
+            if cmp == 0 {
+                if len == targetCount { return mid }
+                if len < targetCount {
+                    lo = mid &+ 1
+                }
+                else {
+                    hi = mid
+                }
+            }
+            else if cmp < 0 {
+                lo = mid &+ 1
+            }
+            else {
+                hi = mid
+            }
         }
-        return length(lo) == bytes.count ? lo : nil
+        return nil
     }
 }
 

@@ -23,7 +23,7 @@ final class SoundService {
     private let soundPlayer: any SystemSoundPlaying
     private let preference: Defaults.Key<ButtonSound>
     private let customSoundStore: CustomButtonSoundStore
-    private var soundIDs: [ButtonSound: SystemSoundID] = [:]
+    private var soundIDs: [ButtonSound: SystemSoundID?] = [:]
     private var customPlayer: AVAudioPlayer?
 
     // MARK: - Initialization
@@ -38,7 +38,9 @@ final class SoundService {
     }
 
     isolated deinit {
-        soundIDs.values.forEach(soundPlayer.dispose)
+        for soundID in soundIDs.values.compactMap({ $0 }) {
+            soundPlayer.dispose(soundID)
+        }
     }
 
     // MARK: - Import
@@ -57,6 +59,7 @@ final class SoundService {
 
     // MARK: - Button Sound Playback
     private func playButtonSound(_ sound: ButtonSound) {
+        if sound == .none { return }
         if sound == .custom {
             playCustomSound()
             return
@@ -84,13 +87,14 @@ final class SoundService {
 
     // MARK: - Sound Cache
     private func soundID(for sound: ButtonSound) -> SystemSoundID? {
-        if let cachedSoundID = soundIDs[sound] {
-            return cachedSoundID
+        if let entry = soundIDs[sound] {
+            return entry
         }
 
         guard let url = sound.fileURL,
             let soundID = soundPlayer.createSoundID(for: url)
         else {
+            soundIDs[sound] = .some(nil)
             return nil
         }
 

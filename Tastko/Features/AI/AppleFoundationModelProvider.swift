@@ -123,6 +123,8 @@ nonisolated struct AppleFoundationModelProvider: AIProviderAdapter {
             : request.prompt
         var responseTokens: Int?
         if request.sentenceCompletions {
+            let promptByteUpperBound = prompt.utf8.count
+            let contextSize = systemModel.contextSize
             let counts = try await tokenCache.counts(instructions: instructions) { [systemModel] in
                 async let instructionTokens = systemModel.tokenCount(
                     for: Instructions(instructions)
@@ -132,14 +134,31 @@ nonisolated struct AppleFoundationModelProvider: AIProviderAdapter {
                 )
                 return try await .init(instructions: instructionTokens, schema: schemaTokens)
             }
-            let budget = AppleCompletionBudget(
+            // Every UTF-8 byte produces at most 1 BPE token. When `promptByteUpperBound <= 128`,
+            // `max(256, promptTokens + 128)` is guaranteed to equal 256, so if the conservative
+            // upper bound fits inside `contextSize` we can skip the `tokenCount(for: Prompt)` XPC.
+            let upperBoundBudget = AppleCompletionBudget(
                 instructionTokens: counts.instructions,
-                promptTokens: try await systemModel.tokenCount(for: Prompt(prompt)),
+                promptTokens: promptByteUpperBound,
                 schemaTokens: counts.schema,
-                contextSize: systemModel.contextSize
+                contextSize: contextSize
             )
-            try budget.validate()
-            responseTokens = budget.responseTokens
+            if promptByteUpperBound <= 128,
+                counts.instructions <= upperBoundBudget.instructionLimit,
+                upperBoundBudget.totalTokens <= contextSize
+            {
+                responseTokens = upperBoundBudget.responseTokens
+            }
+            else {
+                let budget = AppleCompletionBudget(
+                    instructionTokens: counts.instructions,
+                    promptTokens: try await systemModel.tokenCount(for: Prompt(prompt)),
+                    schemaTokens: counts.schema,
+                    contextSize: contextSize
+                )
+                try budget.validate()
+                responseTokens = budget.responseTokens
+            }
         }
         try Task.checkCancellation()
         let session = LanguageModelSession(

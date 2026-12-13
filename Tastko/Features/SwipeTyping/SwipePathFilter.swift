@@ -35,44 +35,79 @@ nonisolated enum SwipePathFilter {
         guard points.count == times.count, points.count >= 3, pitch > 0 else {
             return (points, times)
         }
-        var kept: [CGPoint] = [points[0]]
-        var keptTimes: [TimeInterval] = [times[0]]
-        var arcs: [Double] = [0]
+        var kept: [CGPoint] = []
+        var keptTimes: [TimeInterval] = []
+        var arcs: [Double] = []
+        kept.reserveCapacity(points.count)
+        keptTimes.reserveCapacity(points.count)
+        arcs.reserveCapacity(points.count)
+        kept.append(points[0])
+        keptTimes.append(times[0])
+        arcs.append(0)
         var pending: TimeInterval = 0
+        let eps = 1e-6 * pitch
+        let epsSq = eps * eps
         let radius = returnRadius * pitch
+        let radiusSq = radius * radius
+        let minLoopArc = 2.5 * radius
         let window = reach * pitch
+        let minHeading = headingLength * pitch
+        let back = backDistance * pitch
+        var windowStart = 0
         for i in 1..<points.count {
             pending += max(0, times[i] - times[i - 1])
             let point = points[i]
-            let step = distance(kept[kept.count - 1], point)
+            let lastPoint = kept[kept.count - 1]
+            let stepSq = squaredDistance(lastPoint, point)
             // A still pointer sends no new place: its time goes to the next point's step.
-            guard step > 1e-6 * pitch else { continue }
+            guard stepSq > epsSq else { continue }
+            let step = stepSq.squareRoot()
             let arc = arcs[arcs.count - 1] + step
+            // Advance monotonic lower bound for `arc - arcs[j] <= window`.
+            while windowStart < kept.count, arc - arcs[windowStart] > window {
+                windowStart += 1
+            }
             // The earliest kept point within `reach` of travel the pointer came back to, after
-            // going back behind it.
+            // going back behind it. Scanning forward from `windowStart` and stopping on the first
+            // match finds the exact same earliest `j` without scanning every later candidate.
             var loopStart: Int?
-            var j = kept.count - 1
-            while j >= 0, arc - arcs[j] <= window {
-                if arc - arcs[j] >= 2.5 * radius, distance(kept[j], point) <= radius,
-                    wentBack(from: j, kept: kept, arcs: arcs, to: point, pitch: pitch)
+            var j = windowStart
+            while j < kept.count, arc - arcs[j] >= minLoopArc {
+                if squaredDistance(kept[j], point) <= radiusSq,
+                    wentBack(
+                        from: j,
+                        kept: kept,
+                        arcs: arcs,
+                        to: point,
+                        minHeading: minHeading,
+                        back: back
+                    )
                 {
                     loopStart = j
+                    break
                 }
-                j -= 1
+                j += 1
             }
+            let nextArc: Double
             if let loopStart {
                 kept.removeSubrange((loopStart + 1)...)
                 keptTimes.removeSubrange((loopStart + 1)...)
                 arcs.removeSubrange((loopStart + 1)...)
+                if windowStart > loopStart { windowStart = loopStart }
                 // Back where the jank began: nothing new to keep, and its time is gone.
-                if distance(kept[kept.count - 1], point) <= 1e-6 * pitch {
+                let newLastSq = squaredDistance(kept[kept.count - 1], point)
+                if newLastSq <= epsSq {
                     pending = 0
                     continue
                 }
+                nextArc = arcs[arcs.count - 1] + newLastSq.squareRoot()
+            }
+            else {
+                nextArc = arc
             }
             let time = keptTimes[keptTimes.count - 1] + pending
             pending = 0
-            arcs.append(arcs[arcs.count - 1] + distance(kept[kept.count - 1], point))
+            arcs.append(nextArc)
             kept.append(point)
             keptTimes.append(time)
         }
@@ -89,23 +124,36 @@ nonisolated enum SwipePathFilter {
         kept: [CGPoint],
         arcs: [Double],
         to point: CGPoint,
-        pitch: Double
+        minHeading: Double,
+        back: Double
     ) -> Bool {
+        let baseArc = arcs[j]
         var k = j
-        while k > 0, arcs[j] - arcs[k] < headingLength * pitch { k -= 1 }
-        let dx = kept[j].x - kept[k].x
-        let dy = kept[j].y - kept[k].y
-        let length = hypot(dx, dy)
-        guard arcs[j] - arcs[k] >= headingLength * pitch, length > 0 else { return false }
-        func ahead(_ p: CGPoint) -> Double {
-            ((p.x - kept[j].x) * dx + (p.y - kept[j].y) * dy) / length
+        while k > 0, baseArc - arcs[k] < minHeading { k -= 1 }
+        guard baseArc - arcs[k] >= minHeading else { return false }
+        let origin = kept[j]
+        let dx = Double(origin.x - kept[k].x)
+        let dy = Double(origin.y - kept[k].y)
+        let lengthSq = dx * dx + dy * dy
+        guard lengthSq > 0 else { return false }
+        let invLength = 1.0 / lengthSq.squareRoot()
+        let count = kept.count
+        guard j + 1 < count else { return false }
+        var farthestBack = Double.infinity
+        for idx in (j + 1)..<count {
+            let p = kept[idx]
+            let proj = (Double(p.x - origin.x) * dx + Double(p.y - origin.y) * dy) * invLength
+            if proj < farthestBack { farthestBack = proj }
         }
-        guard let farthestBack = kept[(j + 1)...].map(ahead).min() else { return false }
-        let back = backDistance * pitch
-        return farthestBack < -back && ahead(point) - farthestBack > back
+        guard farthestBack < -back else { return false }
+        let pointAhead =
+            (Double(point.x - origin.x) * dx + Double(point.y - origin.y) * dy) * invLength
+        return pointAhead - farthestBack > back
     }
 
-    private static func distance(_ a: CGPoint, _ b: CGPoint) -> Double {
-        hypot(a.x - b.x, a.y - b.y)
+    @inline(__always) private static func squaredDistance(_ a: CGPoint, _ b: CGPoint) -> Double {
+        let dx = Double(a.x - b.x)
+        let dy = Double(a.y - b.y)
+        return dx * dx + dy * dy
     }
 }

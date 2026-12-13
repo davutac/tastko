@@ -11,7 +11,9 @@ final class PredictionContextObservation {
     /// Whether the focused element accepted value and selection notifications.
     private(set) var observesElementChanges = false
     private var processIdentifier: pid_t?
+    private var exposedAccessibilityPIDs: Set<pid_t> = []
     private var workspaceObserver: NSObjectProtocol?
+    private var terminatedObserver: NSObjectProtocol?
     private var globalInputMonitor: Any?
     private var localInputMonitor: Any?
     private var inputSourceObserver: NSObjectProtocol?
@@ -38,6 +40,20 @@ final class PredictionContextObservation {
                 self?.observeApplication()
             }
         }
+        terminatedObserver = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.didTerminateApplicationNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] notification in
+            guard
+                let app = notification.userInfo?[NSWorkspace.applicationUserInfoKey]
+                    as? NSRunningApplication
+            else { return }
+            let pid = app.processIdentifier
+            MainActor.assumeIsolated {
+                _ = self?.exposedAccessibilityPIDs.remove(pid)
+            }
+        }
         observeApplication()
     }
 
@@ -46,6 +62,10 @@ final class PredictionContextObservation {
             NSWorkspace.shared.notificationCenter.removeObserver(workspaceObserver)
         }
         workspaceObserver = nil
+        if let terminatedObserver {
+            NSWorkspace.shared.notificationCenter.removeObserver(terminatedObserver)
+        }
+        terminatedObserver = nil
         if let globalInputMonitor { NSEvent.removeMonitor(globalInputMonitor) }
         if let localInputMonitor { NSEvent.removeMonitor(localInputMonitor) }
         globalInputMonitor = nil
@@ -107,7 +127,9 @@ final class PredictionContextObservation {
 
         let application = AXUIElementCreateApplication(pid)
         AXUIElementSetMessagingTimeout(application, 0.05)
-        exposeAccessibilityTree(of: application)
+        if exposedAccessibilityPIDs.insert(pid).inserted {
+            exposeAccessibilityTree(of: application)
+        }
         var observer: AXObserver?
         let result = AXObserverCreate(
             pid,

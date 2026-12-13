@@ -42,7 +42,7 @@ struct KeyboardDebugView: View {
                     "After",
                     value: displayText(snapshot.focusedText?.textAfterCursor(limit: 60))
                 )
-                KeyboardDebugRow("Last", value: lastKeyboardEventText)
+                KeyboardLastEventRow()
 
                 if let errorDescription = snapshot.errorDescription {
                     KeyboardDebugRow("Error", value: errorDescription)
@@ -98,18 +98,6 @@ struct KeyboardDebugView: View {
         let applicationName = snapshot.applicationName ?? "Unknown"
 
         return "\(applicationName) (pid \(processIdentifier))"
-    }
-
-    private var lastKeyboardEventText: String {
-        if let lastError = keyboardService.lastError {
-            return lastError.localizedDescription
-        }
-
-        guard let lastReceipt = keyboardService.lastReceipt else {
-            return "None"
-        }
-
-        return lastReceipt.summary
     }
 
     private var cursorText: String {
@@ -189,6 +177,25 @@ struct KeyboardDebugView: View {
 
             refresh()
         }
+    }
+}
+
+// MARK: - KeyboardLastEventRow
+/// Isolates `lastError`/`lastReceipt` updates so keystrokes do not re-evaluate the 14 debug rows
+/// or re-slice document text.
+private struct KeyboardLastEventRow: View {
+    @Environment(\.keyboardService) private var keyboardService
+
+    // MARK: - Body
+    var body: some View {
+        KeyboardDebugRow("Last", value: text)
+    }
+
+    private var text: String {
+        if let lastError = keyboardService.lastError {
+            return lastError.localizedDescription
+        }
+        return keyboardService.lastReceipt?.summary ?? "None"
     }
 }
 

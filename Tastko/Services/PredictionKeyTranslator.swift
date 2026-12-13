@@ -36,15 +36,7 @@ struct PredictionKeyTranslator {
         }
         // Only translate printable keys. Navigation, submission, and shortcuts
         // end the session, because their effect on the editor is unknown.
-        let printable =
-            stroke.key.rawValue <= Key.grave.rawValue
-            && ![Key.return, .tab].contains(stroke.key)
-        let keypad: Set<Key> = [
-            .keypadDecimal, .keypadMultiply, .keypadPlus, .keypadDivide, .keypadMinus,
-            .keypadEquals, .keypad0, .keypad1, .keypad2, .keypad3, .keypad4,
-            .keypad5, .keypad6, .keypad7, .keypad8, .keypad9,
-        ]
-        guard printable || keypad.contains(stroke.key),
+        guard Self.isTranslatable(stroke.key),
             let source,
             let rawLayout = TISGetInputSourceProperty(source, kTISPropertyUnicodeKeyLayoutData)
         else {
@@ -58,35 +50,63 @@ struct PredictionKeyTranslator {
         var flags = 0
         if stroke.modifiers.contains(.shift) { flags |= shiftKey }
         if stroke.modifiers.contains(.capsLock) { flags |= alphaLock }
-        var characters = [UniChar](repeating: 0, count: 16)
-        var length = 0
-        let status = UCKeyTranslate(
-            layout,
-            stroke.key.rawValue,
-            UInt16(kUCKeyActionDown),
-            UInt32(flags >> 8),
-            UInt32(LMGetKbdType()),
-            0,
-            &deadKeyState,
-            characters.count,
-            &length,
-            &characters
-        )
-        guard status == noErr else {
+        let keyboardType = UInt32(LMGetKbdType())
+        var deadState = deadKeyState
+        let translated: (status: OSStatus, text: String?) = withUnsafeTemporaryAllocation(
+            of: UniChar.self,
+            capacity: 16
+        ) { buffer in
+            var length = 0
+            let status = UCKeyTranslate(
+                layout,
+                stroke.key.rawValue,
+                UInt16(kUCKeyActionDown),
+                UInt32(flags >> 8),
+                keyboardType,
+                0,
+                &deadState,
+                buffer.count,
+                &length,
+                buffer.baseAddress
+            )
+            guard status == noErr, length > 0, let baseAddress = buffer.baseAddress else {
+                return (status, nil)
+            }
+            return (status, String(utf16CodeUnits: baseAddress, count: length))
+        }
+        deadKeyState = deadState
+        guard translated.status == noErr else {
             reset()
             return .reset
         }
         // The state is opaque and can remain nonzero after emitting a character.
         // Track whether translation has produced committed text separately.
-        isComposing = length == 0
-        guard length > 0 else { return .unchanged }
-        let text = String(utf16CodeUnits: characters, count: length)
-        guard !text.unicodeScalars.contains(where: { CharacterSet.controlCharacters.contains($0) })
+        guard let text = translated.text else {
+            isComposing = true
+            return .unchanged
+        }
+        isComposing = false
+        guard !text.unicodeScalars.contains(where: { $0.properties.generalCategory == .control })
         else {
             reset()
             return .reset
         }
         return .insert(text)
+    }
+
+    // MARK: - Translatable Keys
+    private nonisolated static func isTranslatable(_ key: Key) -> Bool {
+        if key.rawValue <= Key.grave.rawValue {
+            return key != .return && key != .tab
+        }
+        switch key {
+        case .keypadDecimal, .keypadMultiply, .keypadPlus, .keypadDivide, .keypadMinus,
+            .keypadEquals, .keypad0, .keypad1, .keypad2, .keypad3, .keypad4,
+            .keypad5, .keypad6, .keypad7, .keypad8, .keypad9:
+            return true
+        default:
+            return false
+        }
     }
 
     // MARK: - Reset

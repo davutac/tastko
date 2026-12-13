@@ -31,24 +31,26 @@ struct CGKeyboardEventPoster: KeyboardEventPosting {
     func replacePrefix(_ count: Int, with text: String, to target: FocusedKeyboardTarget) throws {
         // Prepare every event before changing text, so allocation failure cannot
         // leave a partially deleted prefix. Deliver all events to the captured app.
+        let textEventList = try textEvents(text)
         var events: [CGEvent] = []
+        events.reserveCapacity(count * 2 + textEventList.count)
         for _ in 0..<count {
-            for down in [true, false] {
-                guard
-                    let event = CGEvent(
-                        keyboardEventSource: source,
-                        virtualKey: 0x33,
-                        keyDown: down
-                    )
-                else { throw KeyboardServiceError.eventCreationFailed }
-                event.flags = []
-                event.setIntegerValueField(.eventSourceUserData, value: Self.predictionEventTag)
-                events.append(event)
-            }
+            guard
+                let down = CGEvent(keyboardEventSource: source, virtualKey: 0x33, keyDown: true),
+                let up = CGEvent(keyboardEventSource: source, virtualKey: 0x33, keyDown: false)
+            else { throw KeyboardServiceError.eventCreationFailed }
+            down.flags = []
+            down.setIntegerValueField(.eventSourceUserData, value: Self.predictionEventTag)
+            up.flags = []
+            up.setIntegerValueField(.eventSourceUserData, value: Self.predictionEventTag)
+            events.append(down)
+            events.append(up)
         }
-        events += try textEvents(text)
-        for event in events {
+        for event in textEventList {
             event.flags = []
+            events.append(event)
+        }
+        for event in events {
             post(event, keyDown: event.type == .keyDown, to: target.processIdentifier)
         }
     }
@@ -76,7 +78,10 @@ struct CGKeyboardEventPoster: KeyboardEventPosting {
         if let key = Key(rawValue: keyCode) {
             physicalKeyboard.recordPostedKey(key, isDown: keyDown)
         }
-        physicalKeyboard.recordPostedFlags(event.flags)
+        let flags = event.flags
+        if !flags.isEmpty {
+            physicalKeyboard.recordPostedFlags(flags)
+        }
         if let processIdentifier {
             event.postToPid(processIdentifier)
         }
@@ -101,7 +106,8 @@ struct CGKeyboardEventPoster: KeyboardEventPosting {
         else {
             throw KeyboardServiceError.eventCreationFailed
         }
-        if key == .capsLock || ModifierKey.allCases.contains(where: { $0.key == key }) {
+        // Modifier keys and Caps Lock occupy contiguous key codes 0x36...0x3F.
+        if key.rawValue >= 0x36 && key.rawValue <= 0x3F {
             event.type = .flagsChanged
         }
         event.flags = modifiers.cgEventFlags
@@ -117,9 +123,15 @@ struct CGKeyboardEventPoster: KeyboardEventPosting {
     /// Key down and up events that type `text`, created before any is posted so a
     /// failure cannot leave the text partially typed.
     func textEvents(_ text: String) throws -> [CGEvent] {
-        try Self.unicodeChunks(text).flatMap { chunk in
-            [try unicodeEvent(chunk, keyDown: true), try unicodeEvent(chunk, keyDown: false)]
+        let chunks = Self.unicodeChunks(text)
+        var events: [CGEvent] = []
+        events.reserveCapacity(chunks.count * 2)
+        for chunk in chunks {
+            let characters = Array(chunk.utf16)
+            events.append(try unicodeEvent(characters, keyDown: true))
+            events.append(try unicodeEvent(characters, keyDown: false))
         }
+        return events
     }
 
     /// Splits text into event-sized chunks without splitting a character. A single
@@ -127,21 +139,23 @@ struct CGKeyboardEventPoster: KeyboardEventPosting {
     static func unicodeChunks(_ text: String) -> [String] {
         var chunks: [String] = []
         var chunk = ""
+        var chunkUTF16Count = 0
         for character in text {
-            if !chunk.isEmpty,
-                chunk.utf16.count + character.utf16.count > maximumUnicodeStringLength
-            {
+            let charUTF16Count = character.utf16.count
+            if chunkUTF16Count > 0, chunkUTF16Count + charUTF16Count > maximumUnicodeStringLength {
                 chunks.append(chunk)
                 chunk = ""
+                chunkUTF16Count = 0
             }
             chunk.append(character)
+            chunkUTF16Count += charUTF16Count
         }
         if !chunk.isEmpty { chunks.append(chunk) }
         return chunks
     }
 
     // MARK: - Events
-    private func unicodeEvent(_ text: String, keyDown: Bool) throws -> CGEvent {
+    private func unicodeEvent(_ characters: [UInt16], keyDown: Bool) throws -> CGEvent {
         guard
             let event = CGEvent(
                 keyboardEventSource: source,
@@ -152,7 +166,6 @@ struct CGKeyboardEventPoster: KeyboardEventPosting {
             throw KeyboardServiceError.eventCreationFailed
         }
 
-        let characters = Array(text.utf16)
         event.setIntegerValueField(.eventSourceUserData, value: Self.predictionEventTag)
 
         characters.withUnsafeBufferPointer { buffer in

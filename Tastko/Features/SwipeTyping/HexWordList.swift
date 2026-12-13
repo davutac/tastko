@@ -60,31 +60,28 @@ nonisolated final class HexWordList: @unchecked Sendable {
     private func line(of word: String) -> (end: Int, next: Int)? {
         var word = word
         return word.withUTF8 { key -> (Int, Int)? in
-            guard !key.isEmpty else { return nil }
+            guard !key.isEmpty, let keyBase = key.baseAddress else { return nil }
+            let keyCount = key.count
             var lo = 0
             var hi = byteCount
             while lo < hi {
                 // The line holding the middle byte: back to its start, on to its tab or newline.
-                var start = (lo + hi) / 2
-                while start > lo, base[start - 1] != 10 { start -= 1 }
+                var start = (lo &+ hi) &>> 1
+                while start > lo, base[start &- 1] != 10 { start &-= 1 }
                 var end = start
-                while base[end] != 10, base[end] != 9 { end += 1 }
-                var next = end
-                while base[next] != 10 { next += 1 }
-                var order = 0
-                var k = 0
-                while order == 0, k < key.count, start + k < end {
-                    order = Int(base[start + k]) - Int(key[k])
-                    k += 1
-                }
-                if order == 0 { order = (end - start) - key.count }
-                if order == 0 { return (end, next) }
-                if order < 0 {
-                    lo = next + 1
-                }
-                else {
+                while base[end] != 10, base[end] != 9 { end &+= 1 }
+                let len = end &- start
+                let minLen = min(len, keyCount)
+                var order = Int(memcmp(base.advanced(by: start), keyBase, minLen))
+                if order == 0 { order = len &- keyCount }
+                if order > 0 {
                     hi = start
+                    continue
                 }
+                var next = end
+                while base[next] != 10 { next &+= 1 }
+                if order == 0 { return (end, next) }
+                lo = next &+ 1
             }
             return nil
         }

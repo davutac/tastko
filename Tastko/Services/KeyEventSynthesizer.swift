@@ -10,11 +10,30 @@ import Observation
 @Observable
 @MainActor
 final class KeyEventSynthesizer {
-    private(set) var modifiers = ModifierLedger()
+    @ObservationIgnored private(set) var modifiers = ModifierLedger() {
+        didSet { syncObservableModifiers() }
+    }
+    /// Observed separately from `modifiers.pressed` and guarded for equality so normal
+    /// keystrokes never invalidate the keyboard view hierarchy.
+    private(set) var latchedModifiers: Set<ModifierKey> = []
+    private(set) var isFunctionHeld = false
 
     @ObservationIgnored private var presses: [KeyPress: HeldPress] = [:]
     @ObservationIgnored private let poster: any KeyboardEventPosting
     @ObservationIgnored private let physicalFlags: () -> KeyModifiers
+
+    private func syncObservableModifiers() {
+        if modifiers.latched.isEmpty {
+            if !latchedModifiers.isEmpty { latchedModifiers = [] }
+        }
+        else {
+            let next = Set(modifiers.latched)
+            if latchedModifiers != next { latchedModifiers = next }
+        }
+        if isFunctionHeld != modifiers.isFunctionHeld {
+            isFunctionHeld = modifiers.isFunctionHeld
+        }
+    }
 
     // MARK: - HeldPress
     private struct HeldPress {
@@ -134,7 +153,10 @@ final class KeyEventSynthesizer {
     /// Releases every modifier key Tastko pressed and clears the latches, continuing
     /// past failures so one stuck key cannot keep the others down.
     func releaseModifiers() throws {
-        defer { _ = modifiers.takeLatched() }
+        defer {
+            if !modifiers.latched.isEmpty { _ = modifiers.takeLatched() }
+        }
+        guard !modifiers.pressed.isEmpty else { return }
         try forEachCollectingFirstError(modifiers.pressed.reversed(), release)
     }
 
@@ -166,13 +188,20 @@ final class KeyEventSynthesizer {
     /// released. Command, Control, and Option flags without a held key get a real
     /// key press, because hotkey handlers ignore a key event that only carries flags.
     private func pressModifiers(for stroke: KeyStroke) throws -> [ModifierKey] {
-        let claimed = modifiers.takeLatched().filter {
-            stroke.modifiers.isSuperset(of: $0.modifiers)
+        let claimed =
+            modifiers.latched.isEmpty
+            ? []
+            : modifiers.takeLatched().filter {
+                stroke.modifiers.isSuperset(of: $0.modifiers)
+            }
+        if !modifiers.pressed.isEmpty {
+            for modifier in modifiers.pressed.reversed() where !claimed.contains(modifier) {
+                try release(modifier)
+            }
         }
-        for modifier in modifiers.pressed.reversed() where !claimed.contains(modifier) {
-            try release(modifier)
-        }
-        let owned = claimed + chordModifiers(for: stroke, claimed: claimed)
+        let chord = chordModifiers(for: stroke, claimed: claimed)
+        guard !claimed.isEmpty || !chord.isEmpty else { return [] }
+        let owned = claimed + chord
         do {
             for modifier in owned { try press(modifier) }
         }

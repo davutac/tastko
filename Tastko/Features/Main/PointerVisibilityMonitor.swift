@@ -17,6 +17,10 @@ final class PointerVisibilityMonitor {
     private var isSamplingFrequently = false
     private var globalMonitor: Any?
     private var localMonitor: Any?
+    private var screenObserver: NSObjectProtocol?
+    private var cachedScreenFrames: [CGRect] = []
+    private var cachedInactivityDelay: TimeInterval?
+    private var cachedCornerDwell: TimeInterval = PointerVisibilityPolicy.defaultCornerDwell
     private var settingsTask: Task<Void, Never>?
     private var policy = PointerVisibilityPolicy()
     private let cornerIndicator = HotCornerIndicatorController()
@@ -31,6 +35,15 @@ final class PointerVisibilityMonitor {
     func start() {
         guard globalMonitor == nil else { return }
         policy = PointerVisibilityPolicy()
+        refreshCachedScreens()
+        refreshCachedSettings()
+        screenObserver = NotificationCenter.default.addObserver(
+            forName: NSApplication.didChangeScreenParametersNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.refreshCachedScreens() }
+        }
         globalMonitor = NSEvent.addGlobalMonitorForEvents(matching: Self.wakeEvents) {
             [weak self] _ in
             MainActor.assumeIsolated { self?.wake() }
@@ -47,6 +60,7 @@ final class PointerVisibilityMonitor {
                 .pointerAutoHideEnabled, .pointerAutoHideDelay, .hotCornerDwellDuration,
             ]
             for await _ in Defaults.updates(keys, initial: false) {
+                self?.refreshCachedSettings()
                 self?.resample()
             }
         }
@@ -56,8 +70,10 @@ final class PointerVisibilityMonitor {
     func stop() {
         if let globalMonitor { NSEvent.removeMonitor(globalMonitor) }
         if let localMonitor { NSEvent.removeMonitor(localMonitor) }
+        if let screenObserver { NotificationCenter.default.removeObserver(screenObserver) }
         globalMonitor = nil
         localMonitor = nil
+        screenObserver = nil
         settingsTask?.cancel()
         settingsTask = nil
         cancelTimer()
@@ -117,11 +133,11 @@ final class PointerVisibilityMonitor {
         let time = ProcessInfo.processInfo.systemUptime
         if let action = policy.update(
             location: NSEvent.mouseLocation,
-            screenFrames: NSScreen.screens.map(\.frame),
+            screenFrames: cachedScreenFrames,
             mouseButtonIsDown: NSEvent.pressedMouseButtons != 0,
             time: time,
-            inactivityDelay: inactivityDelay,
-            cornerDwell: Defaults[.hotCornerDwellDuration]
+            inactivityDelay: cachedInactivityDelay,
+            cornerDwell: cachedCornerDwell
         ) {
             perform(action)
         }
@@ -131,12 +147,23 @@ final class PointerVisibilityMonitor {
         scheduleNextSample(at: time)
     }
 
-    // MARK: - Settings
-    private var inactivityDelay: TimeInterval? {
-        guard Defaults[.pointerAutoHideEnabled] else { return nil }
+    // MARK: - Cached Environment
+    private func refreshCachedScreens() {
+        cachedScreenFrames = NSScreen.screens.map(\.frame)
+    }
+
+    private func refreshCachedSettings() {
+        cachedCornerDwell = Defaults[.hotCornerDwellDuration]
+        guard Defaults[.pointerAutoHideEnabled] else {
+            cachedInactivityDelay = nil
+            return
+        }
         let duration = Defaults[.pointerAutoHideDelay]
-        guard duration.isFinite else { return PointerVisibilityPolicy.defaultInactivityDelay }
-        return min(
+        guard duration.isFinite else {
+            cachedInactivityDelay = PointerVisibilityPolicy.defaultInactivityDelay
+            return
+        }
+        cachedInactivityDelay = min(
             max(duration, PointerVisibilityPolicy.inactivityDelayRange.lowerBound),
             PointerVisibilityPolicy.inactivityDelayRange.upperBound
         )

@@ -109,6 +109,13 @@ nonisolated struct FocusedTextValue: Hashable, Sendable {
     let selectedRange: AccessibilityTextRange?
     let numberOfCharacters: Int?
 
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.selectedRange == rhs.selectedRange
+            && lhs.numberOfCharacters == rhs.numberOfCharacters
+            && lhs.selectedText == rhs.selectedText
+            && lhs.text == rhs.text
+    }
+
     var cursorLocation: Int? {
         selectedRange?.location
     }
@@ -223,9 +230,11 @@ final class AccessibilityService {
     /// How long to skip requests to an app after one of them timed out.
     private static let unresponsiveBackoff: Duration = .seconds(1)
 
-    private let systemWideElement = AXUIElementCreateSystemWide()
-    private var unresponsiveApplications: [pid_t: ContinuousClock.Instant] = [:]
-    private let editableTextRoles: Set<String> = [
+    @ObservationIgnored private let systemWideElement = AXUIElementCreateSystemWide()
+    @ObservationIgnored private var unresponsiveApplications: [pid_t: ContinuousClock.Instant] = [:]
+    @ObservationIgnored private var applicationNames: [pid_t: String] = [:]
+    @ObservationIgnored private var terminatedObserver: NSObjectProtocol?
+    @ObservationIgnored private let editableTextRoles: Set<String> = [
         kAXComboBoxRole as String,
         kAXTextAreaRole as String,
         kAXTextFieldRole as String,
@@ -236,14 +245,30 @@ final class AccessibilityService {
         // The default timeout is several seconds. Setting it on the system-wide
         // element applies it to every element this process messages.
         AXUIElementSetMessagingTimeout(systemWideElement, Self.messagingTimeout)
+        terminatedObserver = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.didTerminateApplicationNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] notification in
+            guard
+                let app = notification.userInfo?[NSWorkspace.applicationUserInfoKey]
+                    as? NSRunningApplication
+            else { return }
+            let pid = app.processIdentifier
+            MainActor.assumeIsolated {
+                self?.applicationNames.removeValue(forKey: pid)
+                self?.unresponsiveApplications.removeValue(forKey: pid)
+            }
+        }
         refreshAuthorizationStatus()
     }
 
     // MARK: - Authorization
     @discardableResult
     func refreshAuthorizationStatus() -> Bool {
-        isAuthorized = AXIsProcessTrusted()
-        return isAuthorized
+        let trusted = AXIsProcessTrusted()
+        if isAuthorized != trusted { isAuthorized = trusted }
+        return trusted
     }
 
     @discardableResult
@@ -251,8 +276,9 @@ final class AccessibilityService {
         // The value of `kAXTrustedCheckOptionPrompt`, a mutable C global Swift 6 rejects.
         let options = ["AXTrustedCheckOptionPrompt": true] as CFDictionary
 
-        isAuthorized = AXIsProcessTrustedWithOptions(options)
-        return isAuthorized
+        let trusted = AXIsProcessTrustedWithOptions(options)
+        if isAuthorized != trusted { isAuthorized = trusted }
+        return trusted
     }
 
     // MARK: - Focused Target
@@ -263,22 +289,40 @@ final class AccessibilityService {
 
         let context = try focusedKeyboardContext()
 
-        if let focusedElement = context.focusedElement, isSecureTextInput(focusedElement) {
-            throw AccessibilityFocusError.secureTextInput
-        }
-
-        if let focusedElement = context.focusedElement,
-            let textElement = editableTextElement(for: focusedElement)
-        {
-            return FocusedKeyboardTarget(
-                processIdentifier: context.processIdentifier,
-                applicationName: context.applicationName,
-                applicationElement: context.applicationElement,
-                focusedTextElement: textElement,
-                focusedWindow: context.focusedWindow,
-                route: .textElement,
-                focusedElement: CFEqual(textElement, focusedElement) ? nil : focusedElement
+        if let focusedElement = context.focusedElement {
+            let attrs = copyAttributes(
+                [
+                    kAXSubroleAttribute as CFString,
+                    kAXRoleAttribute as CFString,
+                    "AXEditableAncestor" as CFString,
+                ],
+                from: focusedElement
             )
+            if (attrs[0] as? String) == kAXSecureTextFieldSubrole as String {
+                throw AccessibilityFocusError.secureTextInput
+            }
+            let textElement: AXUIElement?
+            if let role = attrs[1] as? String, editableTextRoles.contains(role) {
+                textElement = focusedElement
+            }
+            else if let candidate = Self.axElement(from: attrs[2]) {
+                textElement = isEditableTextElement(candidate) ? candidate : nil
+            }
+            else {
+                textElement = nil
+            }
+
+            if let textElement {
+                return FocusedKeyboardTarget(
+                    processIdentifier: context.processIdentifier,
+                    applicationName: context.applicationName,
+                    applicationElement: context.applicationElement,
+                    focusedTextElement: textElement,
+                    focusedWindow: context.focusedWindow,
+                    route: .textElement,
+                    focusedElement: CFEqual(textElement, focusedElement) ? nil : focusedElement
+                )
+            }
         }
 
         if let focusedWindow = context.focusedWindow {
@@ -326,30 +370,52 @@ final class AccessibilityService {
 
         do {
             let context = try focusedKeyboardContext()
-            let focusedElement = context.focusedElement.map(debugInfo(for:))
-            let focusedWindow = context.focusedWindow.map(debugInfo(for:))
-            let route = route(
-                focusedElement: context.focusedElement,
-                focusedWindow: context.focusedWindow
-            )
+            let focusedDebug = context.focusedElement.map(debugElementDetails(for:))
+            let focusedElement = focusedDebug?.info
+            let focusedWindow = context.focusedWindow.map { debugElementDetails(for: $0).info }
+            let textElement: AXUIElement?
+            if let element = context.focusedElement, let focusedDebug {
+                if let role = focusedDebug.info.role, editableTextRoles.contains(role) {
+                    textElement = element
+                }
+                else if let ancestor = focusedDebug.editableAncestor,
+                    isEditableTextElement(ancestor)
+                {
+                    textElement = ancestor
+                }
+                else {
+                    textElement = nil
+                }
+            }
+            else {
+                textElement = nil
+            }
+            let route: AccessibilityFocusRoute =
+                if textElement != nil {
+                    .textElement
+                }
+                else if context.focusedWindow != nil {
+                    .window
+                }
+                else {
+                    .application
+                }
             let isSecureTextInput = focusedElement?.isSecureTextInput == true
             let hasFocusedTextInput = route == .textElement && !isSecureTextInput
 
             return KeyboardTargetDebugSnapshot(
                 capturedAt: capturedAt,
                 isAuthorized: true,
-                canSendKeystrokes: route != nil && !isSecureTextInput,
+                canSendKeystrokes: !isSecureTextInput,
                 hasFocusedTextInput: hasFocusedTextInput,
                 route: isSecureTextInput ? nil : route,
                 processIdentifier: context.processIdentifier,
                 applicationName: context.applicationName,
                 focusedWindow: focusedWindow,
                 focusedElement: focusedElement,
-                focusedText: focusedTextValue(
-                    for: context.focusedElement,
-                    route: route,
-                    isSecureTextInput: isSecureTextInput
-                ),
+                focusedText: (!isSecureTextInput ? textElement : nil).map {
+                    textValue(for: $0, includesText: true, includesCharacterCount: true)
+                },
                 errorDescription: isSecureTextInput
                     ? AccessibilityFocusError.secureTextInput.localizedDescription
                     : nil
@@ -389,46 +455,54 @@ final class AccessibilityService {
         let isValueSettable = result == .success && settable.boolValue
         let snapshot = PredictionContextSnapshot(
             target: target,
-            value: textValue(for: element, includesText: isValueSettable),
+            value: textValue(
+                for: element,
+                includesText: isValueSettable,
+                includesCharacterCount: false
+            ),
             language: language,
             isValueSettable: isValueSettable,
             textForRange: { self.string(for: $0, in: element) }
         )
+        if case .ineligible = snapshot { return .ineligible }
         // Text reads are not atomic. Reject them if focus moved in the meantime.
         return isFocused(on: target) ? snapshot : .ineligible
     }
 
     // MARK: - Focus Revalidation
     /// Confirms focus stayed on the target with two requests instead of resolving it again.
-    /// Apps that report no focused element need a third to compare the focused window.
+    /// Apps that report no focused element batch the focused window into the same request.
     func isFocused(on target: FocusedKeyboardTarget) -> Bool {
         guard let application = try? focusedApplicationElement(),
             (try? processIdentifier(for: application)) == target.processIdentifier
         else { return false }
-        let focusedElement: AXUIElement? = try? copyAttribute(
-            kAXFocusedUIElementAttribute as CFString,
+        if target.focusedElement != nil || target.focusedTextElement != nil {
+            let focusedElement: AXUIElement? = try? copyAttribute(
+                kAXFocusedUIElementAttribute as CFString,
+                from: application
+            )
+            return target.matchesFocus(element: focusedElement) { nil }
+        }
+        let attrs = copyAttributes(
+            [kAXFocusedUIElementAttribute as CFString, kAXFocusedWindowAttribute as CFString],
             from: application
         )
-        return target.matchesFocus(element: focusedElement) {
-            try? copyAttribute(kAXFocusedWindowAttribute as CFString, from: application)
-        }
+        let focusedElement = Self.axElement(from: attrs[0])
+        let focusedWindow = Self.axElement(from: attrs[1])
+        return target.matchesFocus(element: focusedElement) { focusedWindow }
     }
 
     // MARK: - Accessibility Helpers
     private func focusedKeyboardContext() throws -> FocusedKeyboardContext {
         let applicationElement = try focusedApplicationElement()
         let processIdentifier = try processIdentifier(for: applicationElement)
-        let applicationName = NSRunningApplication(
-            processIdentifier: processIdentifier
-        )?.localizedName
-        let focusedElement: AXUIElement? = try? copyAttribute(
-            kAXFocusedUIElementAttribute as CFString,
+        let applicationName = cachedApplicationName(for: processIdentifier)
+        let attrs = copyAttributes(
+            [kAXFocusedUIElementAttribute as CFString, kAXFocusedWindowAttribute as CFString],
             from: applicationElement
         )
-        let focusedWindow: AXUIElement? = try? copyAttribute(
-            kAXFocusedWindowAttribute as CFString,
-            from: applicationElement
-        )
+        let focusedElement = Self.axElement(from: attrs[0])
+        let focusedWindow = Self.axElement(from: attrs[1])
 
         return FocusedKeyboardContext(
             processIdentifier: processIdentifier,
@@ -437,6 +511,50 @@ final class AccessibilityService {
             focusedElement: focusedElement,
             focusedWindow: focusedWindow
         )
+    }
+
+    private func cachedApplicationName(for processIdentifier: pid_t) -> String? {
+        if let cached = applicationNames[processIdentifier] { return cached }
+        guard let name = NSRunningApplication(processIdentifier: processIdentifier)?.localizedName
+        else { return nil }
+        applicationNames[processIdentifier] = name
+        return name
+    }
+
+    private nonisolated static func axElement(from raw: AnyObject?) -> AXUIElement? {
+        guard let raw, CFGetTypeID(raw) == AXUIElementGetTypeID() else { return nil }
+        return unsafeDowncast(raw, to: AXUIElement.self)
+    }
+
+    private nonisolated static func cfRange(from raw: AnyObject?) -> CFRange? {
+        guard let raw, CFGetTypeID(raw) == AXValueGetTypeID() else { return nil }
+        let axValue = unsafeDowncast(raw, to: AXValue.self)
+        var range = CFRange()
+        guard AXValueGetValue(axValue, .cfRange, &range) else { return nil }
+        return range
+    }
+
+    private func copyAttributes(
+        _ attributes: [CFString],
+        from element: AXUIElement
+    ) -> [AnyObject?] {
+        var rawValues: CFArray?
+        let cfAttributes = attributes as CFArray
+        let result = request(element) {
+            AXUIElementCopyMultipleAttributeValues(element, cfAttributes, [], &rawValues)
+        }
+        guard result == .success, let array = rawValues as? [AnyObject],
+            array.count == attributes.count
+        else {
+            return [AnyObject?](repeating: nil, count: attributes.count)
+        }
+        return array.map { value in
+            if CFGetTypeID(value) == AXValueGetTypeID() {
+                let axVal = unsafeDowncast(value, to: AXValue.self)
+                if AXValueGetType(axVal) == .axError { return nil }
+            }
+            return value
+        }
     }
 
     private func focusedApplicationElement() throws -> AXUIElement {
@@ -571,61 +689,66 @@ final class AccessibilityService {
             as String
     }
 
-    private func route(
-        focusedElement: AXUIElement?,
-        focusedWindow: AXUIElement?
-    ) -> AccessibilityFocusRoute? {
-        if let focusedElement, editableTextElement(for: focusedElement) != nil {
-            return .textElement
-        }
-
-        if focusedWindow != nil {
-            return .window
-        }
-
-        return .application
-    }
-
-    private func debugInfo(for element: AXUIElement) -> AccessibilityElementDebugInfo {
-        let role = stringAttribute(kAXRoleAttribute as CFString, from: element)
-        let subrole = stringAttribute(kAXSubroleAttribute as CFString, from: element)
-
-        return AccessibilityElementDebugInfo(
-            role: role,
-            subrole: subrole,
-            roleDescription: stringAttribute(
+    private func debugElementDetails(for element: AXUIElement) -> (
+        info: AccessibilityElementDebugInfo,
+        editableAncestor: AXUIElement?
+    ) {
+        let attrs = copyAttributes(
+            [
+                kAXRoleAttribute as CFString,
+                kAXSubroleAttribute as CFString,
                 kAXRoleDescriptionAttribute as CFString,
-                from: element
+                kAXTitleAttribute as CFString,
+                "AXEditableAncestor" as CFString,
+            ],
+            from: element
+        )
+        let subrole = attrs[1] as? String
+        return (
+            info: AccessibilityElementDebugInfo(
+                role: attrs[0] as? String,
+                subrole: subrole,
+                roleDescription: attrs[2] as? String,
+                title: attrs[3] as? String,
+                isSecureTextInput: subrole == kAXSecureTextFieldSubrole as String
             ),
-            title: stringAttribute(kAXTitleAttribute as CFString, from: element),
-            isSecureTextInput: subrole == kAXSecureTextFieldSubrole as String
+            editableAncestor: Self.axElement(from: attrs[4])
         )
     }
 
-    private func focusedTextValue(
-        for element: AXUIElement?,
-        route: AccessibilityFocusRoute?,
-        isSecureTextInput: Bool
-    ) -> FocusedTextValue? {
-        guard let element, route == .textElement, !isSecureTextInput,
-            let textElement = editableTextElement(for: element)
-        else { return nil }
-
-        return textValue(for: textElement)
-    }
-
-    private func textValue(for element: AXUIElement, includesText: Bool = true) -> FocusedTextValue
-    {
-        let text =
-            includesText ? stringAttribute(kAXValueAttribute as CFString, from: element) : nil
-        let selectedText = stringAttribute(kAXSelectedTextAttribute as CFString, from: element)
-        let selectedRange = rangeAttribute(kAXSelectedTextRangeAttribute as CFString, from: element)
-        let numberOfCharacters =
-            includesText
-            ? integerAttribute(
+    private func textValue(
+        for element: AXUIElement,
+        includesText: Bool = true,
+        includesCharacterCount: Bool = true
+    ) -> FocusedTextValue {
+        let attributes: [CFString]
+        if includesText && includesCharacterCount {
+            attributes = [
+                kAXSelectedTextRangeAttribute as CFString,
+                kAXSelectedTextAttribute as CFString,
+                kAXValueAttribute as CFString,
                 kAXNumberOfCharactersAttribute as CFString,
-                from: element
-            ) : nil
+            ]
+        }
+        else if includesText {
+            attributes = [
+                kAXSelectedTextRangeAttribute as CFString,
+                kAXSelectedTextAttribute as CFString,
+                kAXValueAttribute as CFString,
+            ]
+        }
+        else {
+            attributes = [
+                kAXSelectedTextRangeAttribute as CFString,
+                kAXSelectedTextAttribute as CFString,
+            ]
+        }
+        let attrs = copyAttributes(attributes, from: element)
+        let selectedRange = Self.cfRange(from: attrs[0])
+        let selectedText = attrs[1] as? String
+        let text = includesText ? (attrs[2] as? String) : nil
+        let numberOfCharacters =
+            (includesText && includesCharacterCount) ? (attrs[3] as? NSNumber)?.intValue : nil
 
         return FocusedTextValue(
             text: text,

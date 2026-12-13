@@ -31,21 +31,28 @@ nonisolated struct FunctionToolbarItem: Identifiable {
 
     // MARK: - Rows
     static func items(functionIsActive: Bool) -> [FunctionToolbarItem] {
-        let keys =
-            functionIsActive
-            ? functionKeys.enumerated().map { index, key in
-                FunctionToolbarItem(
-                    id: index + 1,
-                    title: "F\(index + 1)",
-                    symbol: nil,
-                    action: .key(key)
-                )
-            }
-            : systemItems
-        return [FunctionToolbarItem(id: 0, title: "esc", symbol: nil, action: .key(.escape))]
-            + keys
-
+        functionIsActive ? functionKeyRowItems : systemRowItems
     }
+
+    private static let escapeItem = FunctionToolbarItem(
+        id: 0,
+        title: "esc",
+        symbol: nil,
+        action: .key(.escape)
+    )
+
+    private static let functionKeyRowItems: [FunctionToolbarItem] =
+        [escapeItem]
+        + functionKeys.enumerated().map { index, key in
+            FunctionToolbarItem(
+                id: index + 1,
+                title: "F\(index + 1)",
+                symbol: nil,
+                action: .key(key)
+            )
+        }
+
+    private static let systemRowItems: [FunctionToolbarItem] = [escapeItem] + systemItems
 
     private static let systemItems: [FunctionToolbarItem] = [
         .init(

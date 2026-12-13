@@ -18,18 +18,30 @@ nonisolated struct GermanCapitals: Sendable {
     /// From this share it is a noun after an article or determiner ("das leben").
     static let sometimesShare = 50
 
-    /// The share for a lowercase word: from the mapped list, or the table tests give.
-    private let share: @Sendable (String) -> UInt8?
+    private enum Storage: Sendable {
+        case table([String: UInt8])
+        case wordList(HexWordList)
+    }
+
+    private let storage: Storage
 
     // MARK: - Loading
     init(percentages: [String: UInt8]) {
-        share = { percentages[$0] }
+        storage = .table(percentages)
     }
 
     /// The list memory-mapped and searched in place (`HexWordList`).
     init?(url: URL) {
         guard let list = HexWordList(url: url) else { return nil }
-        share = { word in
+        storage = .wordList(list)
+    }
+
+    // MARK: - Capitalisation
+    private func rawPercent(ofLowercase word: String) -> UInt8? {
+        switch storage {
+        case .table(let percentages):
+            return percentages[word]
+        case .wordList(let list):
             // The builder writes every word lowercase, from a lowercase-only model.
             guard let percent = list.value(of: word), (Self.sometimesShare...100).contains(percent)
             else { return nil }
@@ -37,19 +49,29 @@ nonisolated struct GermanCapitals: Sendable {
         }
     }
 
-    // MARK: - Capitalisation
     /// The share of the word's corpus occurrences written with a capital (50–100), or nil when
     /// the list doesn't know the word.
     func percent(of word: String) -> UInt8? {
-        share(word.lowercased())
+        rawPercent(ofLowercase: word.lowercased())
     }
 
     /// Whether `word`, all lowercase, takes a capital: a noun written with one at least
     /// `alwaysShare` percent of the time anywhere, or `sometimesShare` percent of the time after
     /// an article or determiner. Nil when the list doesn't know the word.
     func capitalises(_ word: String, after previous: String?) -> Bool? {
-        guard word.count >= 2, word == word.lowercased(),
-            let share = percent(of: word), share >= Self.sometimesShare
+        guard word.utf8.count >= 2 else { return nil }
+        var isSingleChar = true
+        for ch in word {
+            if !isSingleChar {
+                if ch.isUppercase { return nil }
+            }
+            else {
+                if ch.isUppercase { return nil }
+                isSingleChar = false
+            }
+        }
+        guard word.index(after: word.startIndex) < word.endIndex,
+            let share = rawPercent(ofLowercase: word), share >= Self.sometimesShare
         else { return nil }
         if share >= Self.alwaysShare { return true }
         return previous.map { Self.determiners.contains($0.lowercased()) } ?? false

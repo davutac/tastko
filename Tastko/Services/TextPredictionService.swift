@@ -80,6 +80,7 @@ final class TextPredictionService {
     @ObservationIgnored private var modelTask: Task<Void, Never>?
     @ObservationIgnored private var pendingModel: (revision: Int, input: PredictionInput)?
     @ObservationIgnored private var lastAvailability: String?
+    @ObservationIgnored private var lastPrewarmedLanguage: String?
     @ObservationIgnored private var automaticSpace: PredictionSpace?
     @ObservationIgnored private var swipeAlternatives: SwipeAlternatives?
 
@@ -114,10 +115,11 @@ final class TextPredictionService {
     func start(polling: Bool = true) {
         guard !isRunning, enabled() else { return }
         isRunning = true
-        nativeProvider.prewarm(language: language())
+        let currentLanguage = language()
+        prewarmNativeIfNeeded(language: currentLanguage)
         contextProvider.startObserving { [weak self] in self?.scheduleRefresh() }
         refresh()
-        if modelTask == nil, modelProvider.unavailableReason(language: language()) == nil {
+        if modelTask == nil, modelProvider.unavailableReason(language: currentLanguage) == nil {
             modelProvider.prewarm()
         }
         guard polling else { return }
@@ -130,17 +132,24 @@ final class TextPredictionService {
         }
     }
 
+    private func prewarmNativeIfNeeded(language: String) {
+        guard lastPrewarmedLanguage != language else { return }
+        lastPrewarmedLanguage = language
+        nativeProvider.prewarm(language: language)
+    }
+
     /// Each poll copies the field's text, so poll less while the field reports changes.
     var pollInterval: Duration {
         contextProvider.receivesChangeNotifications ? Self.notifiedPollInterval : Self.pollInterval
     }
 
     func stop() {
-        isRunning = false
+        if isRunning { isRunning = false }
         pollTask?.cancel()
         pollTask = nil
         refreshTask?.cancel()
         refreshTask = nil
+        lastPrewarmedLanguage = nil
         contextProvider.stopObserving()
         invalidate()
         // An uncancellable provider may still be finishing. Its worker owns cleanup.
@@ -160,20 +169,19 @@ final class TextPredictionService {
         }
         let language = language()
         // Switching the spell checker's language takes a moment before it predicts.
-        nativeProvider.prewarm(language: language)
+        prewarmNativeIfNeeded(language: language)
         let started = ContinuousClock.now
         let next = contextProvider.capture(language: language)
         if next != nil { PredictionTiming.record("context", since: started) }
         if replaceAutomaticSpace(before: next) { return }
         if keepSwipeAlternatives(next) { return }
-        let availability = modelProvider.unavailableReason(language: language)
         guard let next else {
             // A keypress may already have invalidated context while keeping its words.
             // Missing context must also clear that preserved presentation.
             invalidate()
-            lastAvailability = availability
             return
         }
+        let availability = modelProvider.unavailableReason(language: language)
         guard needsRefresh || next != completionContext || availability != lastAvailability else {
             return
         }
@@ -182,13 +190,15 @@ final class TextPredictionService {
             ?? false
         invalidate(keepingPresentation: sameSession)
         // Keep only preserved words that the new context can still accept.
-        let acceptable = suggestions.filter { next.acceptance(for: $0) != nil }
-        if acceptable != suggestions { suggestions = acceptable }
-        typedPrefix = next.input.prefix
+        if !suggestions.isEmpty {
+            let acceptable = suggestions.filter { next.acceptance(for: $0) != nil }
+            if acceptable != suggestions { suggestions = acceptable }
+        }
+        if typedPrefix != next.input.prefix { typedPrefix = next.input.prefix }
         lastAvailability = availability
-        completionContext = next
+        if completionContext != next { completionContext = next }
         needsRefresh = false
-        hasTextContext = true
+        if !hasTextContext { hasTextContext = true }
         nativePending = true
         modelPending = availability == nil
         let revision = revision
@@ -201,7 +211,10 @@ final class TextPredictionService {
             }
             PredictionTiming.record("native", since: started)
             self.nativePending = false
-            self.nativeWords = next.input.validated(words)
+            self.nativeWords = next.input.validated(
+                words,
+                limit: PredictionInput.maximumSuggestions
+            )
             self.publish()
         }
         guard availability == nil else { return }
@@ -242,7 +255,11 @@ final class TextPredictionService {
                     guard !Task.isCancelled, let self, self.isRunning,
                         self.revision == pendingModel.revision
                     else { return }
-                    let validWords = pendingModel.input.validated(words)
+                    let validWords = pendingModel.input.validated(
+                        words,
+                        limit: PredictionInput.maximumSuggestions
+                    )
+                    if validWords == self.modelWords { return }
                     if self.modelWords.isEmpty, !validWords.isEmpty {
                         PredictionTiming.record("model-first", since: started)
                     }
@@ -253,7 +270,10 @@ final class TextPredictionService {
                     self.revision == pendingModel.revision
                 {
                     PredictionTiming.record("model", since: started)
-                    self.modelWords = pendingModel.input.validated(words)
+                    self.modelWords = pendingModel.input.validated(
+                        words,
+                        limit: PredictionInput.maximumSuggestions
+                    )
                 }
             }
             catch {
@@ -266,12 +286,14 @@ final class TextPredictionService {
             modelProvider.reset()
             guard let self else { return }
             self.modelTask = nil
-            if self.isRunning, self.enabled(),
+            if self.pendingModel != nil {
+                self.runPendingModel()
+            }
+            else if self.isRunning, self.enabled(),
                 modelProvider.unavailableReason(language: self.language()) == nil
             {
                 modelProvider.prewarm()
             }
-            self.runPendingModel()
         }
     }
 
@@ -281,12 +303,26 @@ final class TextPredictionService {
         // Native candidates arrive first and are ranked by typing frequency. Keep the
         // top few in place and let contextual AI words follow them.
         let leading = Self.leadingNativeSuggestions
-        let ranked = nativeWords.prefix(leading) + modelWords + nativeWords.dropFirst(leading)
-        let next = Array(
-            context.input.validated(Array(ranked)).prefix(PredictionInput.maximumSuggestions)
-        )
+        let ranked: [String]
+        if modelWords.isEmpty {
+            ranked = nativeWords
+        }
+        else if nativeWords.isEmpty {
+            ranked = modelWords
+        }
+        else {
+            var merged: [String] = []
+            merged.reserveCapacity(nativeWords.count + modelWords.count)
+            merged.append(contentsOf: nativeWords.prefix(leading))
+            merged.append(contentsOf: modelWords)
+            merged.append(contentsOf: nativeWords.dropFirst(leading))
+            ranked = context.input.validated(merged, limit: PredictionInput.maximumSuggestions)
+        }
+        let next =
+            ranked.count > PredictionInput.maximumSuggestions
+            ? Array(ranked.prefix(PredictionInput.maximumSuggestions)) : ranked
         guard !next.isEmpty || (!nativePending && !modelPending) else { return }
-        suggestions = next
+        if suggestions != next { suggestions = next }
         displayedContext = context
     }
 
@@ -299,7 +335,7 @@ final class TextPredictionService {
         modelTask?.cancel()
         pendingModel = nil
         needsRefresh = true
-        if !keepingPresentation { completionContext = nil }
+        if !keepingPresentation, completionContext != nil { completionContext = nil }
         nativeWords = []
         modelWords = []
         nativePending = false
@@ -307,10 +343,10 @@ final class TextPredictionService {
         if !keepingPresentation {
             automaticSpace = nil
             swipeAlternatives = nil
-            typedPrefix = ""
-            suggestions = []
+            if !typedPrefix.isEmpty { typedPrefix = "" }
+            if !suggestions.isEmpty { suggestions = [] }
             displayedContext = nil
-            hasTextContext = false
+            if hasTextContext { hasTextContext = false }
         }
     }
 
@@ -333,8 +369,7 @@ final class TextPredictionService {
         }
         automaticSpace = nil
         guard let punctuation = pending.typedAfterSpace(in: next), !punctuation.isEmpty,
-            punctuation.allSatisfy(PredictionInput.isSentencePunctuation),
-            contextProvider.capture(language: language()) == next
+            punctuation.allSatisfy(PredictionInput.isSentencePunctuation)
         else { return false }
 
         // Replace only our space and the punctuation just typed. Revalidate the

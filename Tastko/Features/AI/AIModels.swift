@@ -26,7 +26,7 @@ nonisolated struct AIModelDescriptor: Codable, Equatable, Identifiable, Sendable
     var isDefault = false
 }
 
-nonisolated struct AIProviderSelection: Codable, Equatable, Sendable {
+nonisolated struct AIProviderSelection: Codable, Equatable, Hashable, Sendable {
     let provider: AIProviderID
     var modelID: String? = nil
     var optionID: String? = nil

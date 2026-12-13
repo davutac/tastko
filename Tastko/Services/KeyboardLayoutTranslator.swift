@@ -14,7 +14,7 @@ final class KeyboardLayoutTranslator {
     private var layoutData: CFData?
     @ObservationIgnored private var sourceID: String?
     private var keyboardType: UInt32 = 0
-    @ObservationIgnored private var cache: [KeyStroke: KeyboardKeyLabel] = [:]
+    @ObservationIgnored private var cache: [KeyStroke: KeyboardKeyLabel?] = [:]
 
     // MARK: - Source
     func refresh() {
@@ -35,10 +35,17 @@ final class KeyboardLayoutTranslator {
                 Unmanaged<CFData>.fromOpaque($0).takeUnretainedValue()
             }
         }
-        guard id != sourceID || self.keyboardType != keyboardType || data != layoutData else {
+        let sameData: Bool
+        if let lhs = data, let rhs = layoutData {
+            sameData = lhs === rhs || (id != nil && id == sourceID) || lhs == rhs
+        }
+        else {
+            sameData = data == nil && layoutData == nil
+        }
+        guard id != sourceID || self.keyboardType != keyboardType || !sameData else {
             return
         }
-        cache.removeAll()
+        cache.removeAll(keepingCapacity: true)
         sourceID = id
         layoutData = data
         self.keyboardType = keyboardType
@@ -52,66 +59,79 @@ final class KeyboardLayoutTranslator {
         // Cached labels must still observe layout changes.
         guard let layoutData else { return nil }
         let keyboardType = keyboardType
-        if let cached = cache[stroke] { return cached }
+        let cacheKey = KeyStroke(
+            stroke.key,
+            modifiers: stroke.modifiers.intersection([.shift, .option, .capsLock])
+        )
+        if let cached = cache[cacheKey] { return cached }
         guard let bytes = CFDataGetBytePtr(layoutData) else { return nil }
         let layout = UnsafeRawPointer(bytes).assumingMemoryBound(to: UCKeyboardLayout.self)
         var flags = 0
-        if stroke.modifiers.contains(.shift) { flags |= shiftKey }
-        if stroke.modifiers.contains(.option) { flags |= optionKey }
-        if stroke.modifiers.contains(.capsLock) { flags |= alphaLock }
-        var state: UInt32 = 0
-        var characters = [UniChar](repeating: 0, count: 255)
-        var length = 0
-        // Display translation is independent of the receiving editor's composition state.
-        let status = UCKeyTranslate(
-            layout,
-            stroke.key.rawValue,
-            UInt16(kUCKeyActionDisplay),
-            UInt32(flags >> 8),
-            keyboardType,
-            OptionBits(kUCKeyTranslateNoDeadKeysMask),
-            &state,
-            characters.count,
-            &length,
-            &characters
-        )
-        guard status == noErr, length > 0 else { return nil }
-        let title = String(utf16CodeUnits: characters, count: length)
-        guard !title.unicodeScalars.contains(where: CharacterSet.controlCharacters.contains) else {
-            return nil
+        if cacheKey.modifiers.contains(.shift) { flags |= shiftKey }
+        if cacheKey.modifiers.contains(.option) { flags |= optionKey }
+        if cacheKey.modifiers.contains(.capsLock) { flags |= alphaLock }
+        let modifierKeyState = UInt32(flags >> 8)
+        let result: KeyboardKeyLabel? = withUnsafeTemporaryAllocation(
+            of: UniChar.self,
+            capacity: 32
+        ) { buffer in
+            var state: UInt32 = 0
+            var length = 0
+            // Display translation is independent of the receiving editor's composition state.
+            let status = UCKeyTranslate(
+                layout,
+                cacheKey.key.rawValue,
+                UInt16(kUCKeyActionDisplay),
+                modifierKeyState,
+                keyboardType,
+                OptionBits(kUCKeyTranslateNoDeadKeysMask),
+                &state,
+                buffer.count,
+                &length,
+                buffer.baseAddress
+            )
+            guard status == noErr, length > 0, let baseAddress = buffer.baseAddress else {
+                return nil
+            }
+            let title = String(utf16CodeUnits: baseAddress, count: length)
+            guard !title.unicodeScalars.contains(where: { $0.properties.generalCategory == .control })
+            else { return nil }
+            state = 0
+            length = 0
+            let downStatus = UCKeyTranslate(
+                layout,
+                cacheKey.key.rawValue,
+                UInt16(kUCKeyActionDown),
+                modifierKeyState,
+                keyboardType,
+                0,
+                &state,
+                buffer.count,
+                &length,
+                buffer.baseAddress
+            )
+            return KeyboardKeyLabel(
+                title: title,
+                isDeadKey: downStatus == noErr && state != 0 && length == 0
+            )
         }
-        state = 0
-        length = 0
-        let downStatus = UCKeyTranslate(
-            layout,
-            stroke.key.rawValue,
-            UInt16(kUCKeyActionDown),
-            UInt32(flags >> 8),
-            keyboardType,
-            0,
-            &state,
-            characters.count,
-            &length,
-            &characters
-        )
-        let result = KeyboardKeyLabel(
-            title: title,
-            isDeadKey: downStatus == noErr && state != 0 && length == 0
-        )
-        cache[stroke] = result
+        cache[cacheKey] = result
         return result
     }
 
     // MARK: - Printable Keys
     nonisolated static func isPrintable(_ key: Key) -> Bool {
         if key.rawValue <= Key.grave.rawValue {
-            return ![Key.return, .tab, .space].contains(key)
+            return key != .return && key != .tab && key != .space
         }
-        return [
-            .keypadDecimal, .keypadMultiply, .keypadPlus, .keypadDivide, .keypadMinus,
+        switch key {
+        case .keypadDecimal, .keypadMultiply, .keypadPlus, .keypadDivide, .keypadMinus,
             .keypadEquals, .keypad0, .keypad1, .keypad2, .keypad3, .keypad4, .keypad5,
             .keypad6, .keypad7, .keypad8, .keypad9, .jisYen, .jisUnderscore,
-            .jisKeypadComma,
-        ].contains(key)
+            .jisKeypadComma:
+            return true
+        default:
+            return false
+        }
     }
 }

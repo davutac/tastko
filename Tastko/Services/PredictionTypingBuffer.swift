@@ -59,14 +59,17 @@ struct PredictionTypingBuffer {
                 reset()
                 return
             }
-            text = String((text + inserted).suffix(512))
+            text.append(contentsOf: inserted)
+            if text.utf8.count > 512, text.count > 512 {
+                text = String(text.suffix(512))
+            }
             delta = inserted.utf16.count
         case .backspace:
             guard let last = text.last else {
                 reset()
                 return
             }
-            delta = -String(last).utf16.count
+            delta = -last.utf16.count
             text.removeLast()
         case .unchanged: return
         case .reset:
@@ -84,7 +87,8 @@ struct PredictionTypingBuffer {
     // MARK: - Context
     func context(language: String) -> PredictionContext? {
         guard let target, !text.isEmpty else { return nil }
-        let range = AccessibilityTextRange(location: text.utf16.count, length: 0)
+        let utf16Count = text.utf16.count
+        let range = AccessibilityTextRange(location: utf16Count, length: 0)
         guard let input = PredictionInput(text: text, range: range, language: language)
         else { return nil }
         return PredictionContext(
@@ -93,7 +97,7 @@ struct PredictionTypingBuffer {
                 text: text,
                 selectedText: nil,
                 selectedRange: range,
-                numberOfCharacters: text.utf16.count
+                numberOfCharacters: utf16Count
             ),
             input: input,
             source: .typingSession(session, revision: revision)

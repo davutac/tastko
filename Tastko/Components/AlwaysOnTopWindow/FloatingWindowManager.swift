@@ -50,7 +50,9 @@ final class FloatingWindowManager {
             content(actions)
         }
 
-        windows[id] = WindowInstance(controller: controller, isVisible: true)
+        if windows[id]?.isVisible != true {
+            windows[id] = WindowInstance(controller: controller, isVisible: true)
+        }
     }
 
     // MARK: - Child Windows
@@ -128,7 +130,10 @@ final class FloatingWindowManager {
         guard !instance.controller.preventsHiding else { return }
 
         instance.controller.hide()
-        windows[id]?.isVisible = false
+        geometryStore.flushAll()
+        if windows[id]?.isVisible != false {
+            windows[id]?.isVisible = false
+        }
     }
 
     func isVisible(_ id: FloatingWindowID) -> Bool {
@@ -225,42 +230,76 @@ final class FloatingWindowManager {
 // MARK: - FloatingWindowGeometryStore
 @MainActor
 private final class FloatingWindowGeometryStore {
+    private static let flushDelay: Duration = .milliseconds(250)
+
     private let userDefaults: UserDefaults
+    private var cache: [String: StoredFloatingWindowFrame?] = [:]
+    private var dirtyKeys: Set<String> = []
+    private var flushTask: Task<Void, Never>?
 
     init(userDefaults: UserDefaults = .standard) {
         self.userDefaults = userDefaults
     }
 
+    isolated deinit {
+        flushAll()
+    }
+
     func frame(storageKey: String) -> StoredFloatingWindowFrame? {
+        if let cached = cache[storageKey] {
+            return cached
+        }
         guard let data = userDefaults.data(forKey: defaultsKey(storageKey)) else {
+            cache[storageKey] = nil
             return nil
         }
-
-        return try? JSONDecoder().decode(StoredFloatingWindowFrame.self, from: data)
+        let decoded = try? JSONDecoder().decode(StoredFloatingWindowFrame.self, from: data)
+        cache[storageKey] = decoded
+        return decoded
     }
 
     func store(size: CGSize, storageKey: String) {
         guard size.isValidWindowConstraint else { return }
 
-        var frame = frame(storageKey: storageKey) ?? StoredFloatingWindowFrame()
-        frame.size = size
-        store(frame, storageKey: storageKey)
+        var next = frame(storageKey: storageKey) ?? StoredFloatingWindowFrame()
+        guard next.size != size else { return }
+        next.size = size
+        cache[storageKey] = next
+        scheduleFlush(for: storageKey)
     }
 
     func store(origin: CGPoint, storageKey: String) {
         guard let origin = FloatingWindowDefaults.sanitizedOrigin(origin) else { return }
 
-        var frame = frame(storageKey: storageKey) ?? StoredFloatingWindowFrame()
-        frame.origin = origin
-        store(frame, storageKey: storageKey)
+        var next = frame(storageKey: storageKey) ?? StoredFloatingWindowFrame()
+        guard next.origin != origin else { return }
+        next.origin = origin
+        cache[storageKey] = next
+        scheduleFlush(for: storageKey)
     }
 
-    private func store(_ frame: StoredFloatingWindowFrame, storageKey: String) {
-        guard let data = try? JSONEncoder().encode(frame) else {
-            return
+    func flushAll() {
+        flushTask?.cancel()
+        flushTask = nil
+        guard !dirtyKeys.isEmpty else { return }
+        let encoder = JSONEncoder()
+        for storageKey in dirtyKeys {
+            guard let frame = cache[storageKey] ?? nil,
+                let data = try? encoder.encode(frame)
+            else { continue }
+            userDefaults.set(data, forKey: defaultsKey(storageKey))
         }
+        dirtyKeys.removeAll()
+    }
 
-        userDefaults.set(data, forKey: defaultsKey(storageKey))
+    private func scheduleFlush(for storageKey: String) {
+        dirtyKeys.insert(storageKey)
+        flushTask?.cancel()
+        flushTask = Task { [weak self] in
+            do { try await Task.sleep(for: Self.flushDelay) }
+            catch { return }
+            self?.flushAll()
+        }
     }
 
     private func defaultsKey(_ storageKey: String) -> String {
@@ -269,7 +308,7 @@ private final class FloatingWindowGeometryStore {
 }
 
 // MARK: - StoredFloatingWindowFrame
-private nonisolated struct StoredFloatingWindowFrame: Codable {
+private nonisolated struct StoredFloatingWindowFrame: Codable, Equatable {
     var width: CGFloat?
     var height: CGFloat?
     var x: CGFloat?

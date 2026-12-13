@@ -25,12 +25,14 @@ final class SentenceCompletionService {
     @ObservationIgnored private var lastStarted: ContinuousClock.Instant?
     @ObservationIgnored private var requestedContext: PredictionContext?
 
-    private struct CachedCompletion {
-        let input: PredictionInput
+    private struct CacheKey: Hashable {
+        let context: String
+        let language: String
         let selection: AIProviderSelection
-        let suggestions: [String]
     }
-    @ObservationIgnored private var cachedCompletion: CachedCompletion?
+    private static let cacheCapacity = 16
+    @ObservationIgnored private var completionCache: [CacheKey: [String]] = [:]
+    @ObservationIgnored private var completionCacheOrder: [CacheKey] = []
 
     // MARK: - Initialization
     init(
@@ -66,7 +68,8 @@ final class SentenceCompletionService {
 
     // MARK: - Instruction Changes
     func instructionsDidChange() {
-        cachedCompletion = nil
+        completionCache.removeAll()
+        completionCacheOrder.removeAll()
         cancel()
         lastContext = nil
         guard running else { return }
@@ -91,31 +94,33 @@ final class SentenceCompletionService {
         let providerChanged = selected != lastSelection
         lastContext = next
         lastSelection = selected
-        guard let next, selected != nil, Self.canComplete(next) else {
+        guard let next, let selected, Self.canComplete(next) else {
             cancel()
             return
         }
         if providerChanged || previous.map({ !Self.canContinue(from: $0, to: next) }) == true {
             cancel()
         }
-        else if let displayedContext {
-            suggestions = suggestions.compactMap { suffix in
+        else if let displayedContext, !suggestions.isEmpty {
+            let nextSuggestions: [String] = suggestions.compactMap { suffix in
                 let completed = displayedContext.input.context + suffix
                 guard completed.hasPrefix(next.input.context) else { return nil }
                 let remaining = String(completed.dropFirst(next.input.context.count))
-                return remaining.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                return remaining.allSatisfy({ $0.isWhitespace || $0.isNewline })
                     ? nil : remaining
             }
-            self.displayedContext = suggestions.isEmpty ? nil : next
+            if suggestions != nextSuggestions { suggestions = nextSuggestions }
+            self.displayedContext = nextSuggestions.isEmpty ? nil : next
         }
-        error = nil
-        if let cachedCompletion,
-            cachedCompletion.input.context == next.input.context,
-            cachedCompletion.input.language == next.input.language,
-            cachedCompletion.selection == selected
-        {
+        if error != nil { error = nil }
+        let key = CacheKey(
+            context: next.input.context,
+            language: next.input.language,
+            selection: selected
+        )
+        if let cached = completionCache[key] {
             cancel()
-            suggestions = cachedCompletion.suggestions
+            if suggestions != cached { suggestions = cached }
             displayedContext = next
             requestedContext = next
             return
@@ -124,20 +129,29 @@ final class SentenceCompletionService {
     }
 
     private static func canComplete(_ context: PredictionContext) -> Bool {
-        context.input.isAtEnd && context.input.context.filter(\.isLetter).count >= 3
+        guard context.input.isAtEnd else { return false }
+        var letters = 0
+        for character in context.input.context where character.isLetter {
+            letters += 1
+            if letters >= 3 { return true }
+        }
+        return false
     }
 
     private static func canContinue(from previous: PredictionContext, to current: PredictionContext)
         -> Bool
     {
-        if let before = previous.value.text, let after = current.value.text,
-            !after.hasPrefix(before)
-        {
-            return false
+        guard current.input.isAtEnd,
+            current.input.language == previous.input.language,
+            current.hasSameSession(as: previous)
+        else { return false }
+        if let before = previous.value.text, let after = current.value.text {
+            guard after.utf8.count >= before.utf8.count, after.hasPrefix(before) else {
+                return false
+            }
+            return true
         }
-        return current.hasSameSession(as: previous)
-            && current.input.language == previous.input.language
-            && current.input.isAtEnd
+        return current.input.context.utf8.count >= previous.input.context.utf8.count
             && current.input.context.hasPrefix(previous.input.context)
     }
 
@@ -184,31 +198,56 @@ final class SentenceCompletionService {
                     let latest = self.context(), self.selection() == selected,
                     Self.canContinue(from: current, to: latest)
                 else { return }
-                let candidates = Self.completions(from: output, input: latest.input.context)
+                let decoded = Self.decodeCandidates(from: output)
+                let candidates = Self.completions(
+                    fromDecoded: decoded,
+                    input: latest.input.context
+                )
                 guard !candidates.isEmpty else {
                     if self.suggestions.isEmpty && latest == current {
-                        self.error = "No completion available"
+                        if self.error != "No completion available" {
+                            self.error = "No completion available"
+                        }
                     }
                     return
                 }
-                self.cachedCompletion = CachedCompletion(
-                    input: current.input,
-                    selection: selected,
-                    suggestions: Self.completions(from: output, input: current.input.context)
+                let cachedSuggestions =
+                    latest.input.context == current.input.context
+                    ? candidates
+                    : Self.completions(fromDecoded: decoded, input: current.input.context)
+                self.storeCachedCompletion(
+                    cachedSuggestions,
+                    for: CacheKey(
+                        context: current.input.context,
+                        language: current.input.language,
+                        selection: selected
+                    )
                 )
                 self.cancelOlderRequests(than: id)
-                self.suggestions = candidates
+                if self.suggestions != candidates { self.suggestions = candidates }
                 self.displayedContext = latest
-                self.error = nil
+                if self.error != nil { self.error = nil }
             }
             catch {
                 guard self.revision == token, !Task.isCancelled, id > self.newestPublishedID else {
                     return
                 }
-                self.error = error.localizedDescription
+                let message = error.localizedDescription
+                if self.error != message { self.error = message }
             }
         }
         updateGenerating()
+    }
+
+    private func storeCachedCompletion(_ suggestions: [String], for key: CacheKey) {
+        if completionCache[key] == nil {
+            completionCacheOrder.append(key)
+            if completionCacheOrder.count > Self.cacheCapacity {
+                let evicted = completionCacheOrder.removeFirst()
+                completionCache.removeValue(forKey: evicted)
+            }
+        }
+        completionCache[key] = suggestions
     }
 
     // MARK: - Result Ordering
@@ -218,7 +257,8 @@ final class SentenceCompletionService {
     }
 
     private func updateGenerating() {
-        isGenerating = requests.values.contains { !$0.isCancelled }
+        let next = requests.values.contains { !$0.isCancelled }
+        if isGenerating != next { isGenerating = next }
     }
 
     private func cancel() {
@@ -227,10 +267,10 @@ final class SentenceCompletionService {
         scheduledRequest = nil
         for request in requests.values { request.cancel() }
         requestedContext = nil
-        suggestions = []
+        if !suggestions.isEmpty { suggestions = [] }
         displayedContext = nil
-        isGenerating = false
-        error = nil
+        if isGenerating { isGenerating = false }
+        if error != nil { error = nil }
     }
 
     // MARK: - Insertion
@@ -247,23 +287,46 @@ final class SentenceCompletionService {
 
     // MARK: - Response Validation
     static func completions(from output: String, input: String) -> [String] {
+        completions(fromDecoded: decodeCandidates(from: output), input: input)
+    }
+
+    private static func decodeCandidates(from output: String) -> [String] {
         guard let data = output.data(using: .utf8),
             let candidates = try? JSONDecoder().decode([String].self, from: data)
         else { return [] }
-        var seen = Set<String>()
-        return Array(
-            candidates.compactMap { candidate in
-                guard candidate.hasPrefix(input) else { return nil }
-                let suffix = String(candidate.dropFirst(input.count))
-                guard !suffix.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-                    suffix.count <= 240, !suffix.contains(where: { $0.isNewline }),
-                    !suffix.unicodeScalars.contains(where: {
-                        CharacterSet.controlCharacters.contains($0)
-                    }),
-                    seen.insert(suffix).inserted
-                else { return nil }
-                return suffix
-            }.prefix(1)
-        )
+        return candidates
+    }
+
+    private static func completions(fromDecoded candidates: [String], input: String) -> [String] {
+        let inputUTF8Count = input.utf8.count
+        for candidate in candidates {
+            guard candidate.utf8.count > inputUTF8Count, candidate.hasPrefix(input) else {
+                continue
+            }
+            let suffixStart = candidate.utf8.index(candidate.startIndex, offsetBy: inputUTF8Count)
+            let suffixSlice = candidate[suffixStart...]
+            var nonWhitespace = false
+            var charCount = 0
+            var valid = true
+            for ch in suffixSlice {
+                if ch.isNewline {
+                    valid = false
+                    break
+                }
+                charCount += 1
+                if charCount > 240 {
+                    valid = false
+                    break
+                }
+                if !ch.isWhitespace { nonWhitespace = true }
+            }
+            guard valid, nonWhitespace,
+                !suffixSlice.unicodeScalars.contains(where: {
+                    $0.properties.generalCategory == .control
+                })
+            else { continue }
+            return [String(suffixSlice)]
+        }
+        return []
     }
 }

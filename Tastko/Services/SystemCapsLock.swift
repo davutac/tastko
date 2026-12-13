@@ -1,17 +1,21 @@
 import Darwin
 import IOKit
 import IOKit.hidsystem
+import Synchronization
 
 // MARK: - SystemCapsLock
 @MainActor
 enum SystemCapsLock {
+    private nonisolated static let cachedConnection = Mutex<io_connect_t>(IO_OBJECT_NULL)
+
     // MARK: - Read
     nonisolated static func currentState() -> Bool? {
         try? withConnection { connection in
             var state = false
             let result = IOHIDGetModifierLockState(connection, Int32(kIOHIDCapsLockState), &state)
             guard result == KERN_SUCCESS else {
-                throw KeyboardServiceError.deliveryFailed(
+                throw ConnectionError.ioKitStatus(
+                    result,
                     "Could not read Caps Lock state (IOKit status \(result))."
                 )
             }
@@ -26,7 +30,8 @@ enum SystemCapsLock {
             var currentState = false
             let getResult = IOHIDGetModifierLockState(connection, selector, &currentState)
             guard getResult == KERN_SUCCESS else {
-                throw KeyboardServiceError.deliveryFailed(
+                throw ConnectionError.ioKitStatus(
+                    getResult,
                     "Could not read Caps Lock state (IOKit status \(getResult))."
                 )
             }
@@ -34,7 +39,8 @@ enum SystemCapsLock {
             let requestedState = !currentState
             let setResult = IOHIDSetModifierLockState(connection, selector, requestedState)
             guard setResult == KERN_SUCCESS else {
-                throw KeyboardServiceError.deliveryFailed(
+                throw ConnectionError.ioKitStatus(
+                    setResult,
                     "Could not set Caps Lock state (IOKit status \(setResult))."
                 )
             }
@@ -42,7 +48,8 @@ enum SystemCapsLock {
             var verifiedState = false
             let verifyResult = IOHIDGetModifierLockState(connection, selector, &verifiedState)
             guard verifyResult == KERN_SUCCESS else {
-                throw KeyboardServiceError.deliveryFailed(
+                throw ConnectionError.ioKitStatus(
+                    verifyResult,
                     "Could not verify Caps Lock state (IOKit status \(verifyResult))."
                 )
             }
@@ -56,9 +63,11 @@ enum SystemCapsLock {
     }
 
     // MARK: - IOHID Connection
-    nonisolated private static func withConnection(
-        _ body: (io_connect_t) throws -> Bool
-    ) throws -> Bool {
+    private nonisolated enum ConnectionError: Error {
+        case ioKitStatus(kern_return_t, String)
+    }
+
+    nonisolated private static func openConnection() throws -> io_connect_t {
         let service = IOServiceGetMatchingService(
             kIOMainPortDefault,
             IOServiceMatching("IOHIDSystem")
@@ -80,7 +89,36 @@ enum SystemCapsLock {
                 "Could not open IOHIDSystem (IOKit status \(openResult))."
             )
         }
-        defer { IOServiceClose(connection) }
-        return try body(connection)
+        return connection
+    }
+
+    nonisolated private static func withConnection(
+        _ body: (io_connect_t) throws -> Bool
+    ) throws -> Bool {
+        try cachedConnection.withLock { connection in
+            if connection == IO_OBJECT_NULL {
+                connection = try openConnection()
+            }
+            do {
+                return try body(connection)
+            }
+            catch ConnectionError.ioKitStatus {
+                // Connection may have become stale after sleep/wake; reopen once.
+                IOServiceClose(connection)
+                connection = IO_OBJECT_NULL
+                connection = try openConnection()
+                do {
+                    return try body(connection)
+                }
+                catch ConnectionError.ioKitStatus(_, let retryMessage) {
+                    IOServiceClose(connection)
+                    connection = IO_OBJECT_NULL
+                    throw KeyboardServiceError.deliveryFailed(retryMessage)
+                }
+                catch {
+                    throw error
+                }
+            }
+        }
     }
 }

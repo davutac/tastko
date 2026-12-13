@@ -119,12 +119,36 @@ nonisolated struct SwipeVocabulary: Sendable {
     /// The word right before the cursor in `text` that a swiped word follows, lowercase; nil
     /// at a sentence's or field's start, or after punctuation.
     static func previousWord(before text: String) -> String? {
-        let trimmed = text.reversed().drop(while: { $0 == " " || $0 == "\t" })
-        let word = String(
-            trimmed.prefix(while: { $0.isLetter || $0 == "'" || $0 == "’" }).reversed()
-        )
-        .replacingOccurrences(of: "’", with: "'")
-        .lowercased()
-        return word.isEmpty ? nil : word
+        var end = text.endIndex
+        while end > text.startIndex {
+            let prev = text.index(before: end)
+            let c = text[prev]
+            if c == " " || c == "\t" {
+                end = prev
+            }
+            else {
+                break
+            }
+        }
+        var start = end
+        var hasSmartApostrophe = false
+        while start > text.startIndex {
+            let prev = text.index(before: start)
+            let c = text[prev]
+            if c.isLetter || c == "'" {
+                start = prev
+            }
+            else if c == "’" {
+                hasSmartApostrophe = true
+                start = prev
+            }
+            else {
+                break
+            }
+        }
+        guard start < end else { return nil }
+        let slice = text[start..<end]
+        let lower = slice.lowercased()
+        return hasSmartApostrophe ? lower.replacingOccurrences(of: "’", with: "'") : lower
     }
 }

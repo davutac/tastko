@@ -5,6 +5,7 @@ struct PanelEditorLayoutView: View {
     @Environment(\.keyboardLanguageService) private var keyboardLanguageService
     @Environment(\.keyboardService) private var keyboardService
     @Environment(\.swipeTypingController) private var swipeTyping
+    @Environment(\.keycapStyle) private var keycapStyle
 
     let panel: PanelEditorPanel
     /// Whether a letter press may become a swipe. The login window keyboard turns it off.
@@ -16,31 +17,16 @@ struct PanelEditorLayoutView: View {
             let bounds = panel.layoutBounds
             let scale = layoutScale(in: proxy.size)
 
-            // Lets Glass-style keys share one backdrop pass instead of sampling it per key.
-            GlassEffectContainer(spacing: 0) {
-                ZStack(alignment: .topLeading) {
-                    ForEach(panel.visibleButtons) { button in
-                        PanelEditorButtonView(button: button, scale: scale)
-                            .frame(
-                                width: button.frame.width * scale,
-                                height: button.frame.height * scale
-                            )
-                            .offset(
-                                x: (button.frame.minX - bounds.minX) * scale,
-                                y: (button.frame.minY - bounds.minY) * scale
-                            )
-                    }
+            keyGrid(bounds: bounds, scale: scale)
+                .frame(
+                    width: bounds.width * scale,
+                    height: bounds.height * scale,
+                    alignment: .topLeading
+                )
+                .overlay(alignment: .topLeading) {
+                    SwipeTrailView(controller: swipeTyping, origin: bounds.origin, scale: scale)
                 }
-            }
-            .frame(
-                width: bounds.width * scale,
-                height: bounds.height * scale,
-                alignment: .topLeading
-            )
-            .overlay(alignment: .topLeading) {
-                SwipeTrailView(controller: swipeTyping, origin: bounds.origin, scale: scale)
-            }
-            .position(x: proxy.size.width / 2, y: proxy.size.height / 2)
+                .position(x: proxy.size.width / 2, y: proxy.size.height / 2)
         }
         .onAppear {
             keyboardLanguageService.refreshSelectedLanguage()
@@ -58,6 +44,31 @@ struct PanelEditorLayoutView: View {
         }
         .onChange(of: keyboardLanguageService.selectedLanguageID) {
             swipeTyping.configure(panel: allowsSwipeTyping ? panel : nil)
+        }
+    }
+
+    // MARK: - Key Grid
+    @ViewBuilder
+    private func keyGrid(bounds: CGRect, scale: CGFloat) -> some View {
+        let buttons = ZStack(alignment: .topLeading) {
+            ForEach(panel.visibleButtons) { button in
+                PanelEditorButtonView(button: button, scale: scale)
+                    .frame(
+                        width: button.frame.width * scale,
+                        height: button.frame.height * scale
+                    )
+                    .offset(
+                        x: (button.frame.minX - bounds.minX) * scale,
+                        y: (button.frame.minY - bounds.minY) * scale
+                    )
+            }
+        }
+        if keycapStyle == .glass {
+            // Lets Glass-style keys share one backdrop pass instead of sampling it per key.
+            GlassEffectContainer(spacing: 0) { buttons }
+        }
+        else {
+            buttons
         }
     }
 

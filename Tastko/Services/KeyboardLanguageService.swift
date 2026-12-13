@@ -30,19 +30,14 @@ final class KeyboardLanguageService {
 
     private(set) var languages: [KeyboardLanguage] = []
     private(set) var selectedLanguageID: String?
+    private(set) var selectedLanguage: KeyboardLanguage?
 
     @ObservationIgnored
     private var inputSourcesByID: [String: TISInputSource] = [:]
     @ObservationIgnored
+    private var languagesByID: [String: KeyboardLanguage] = [:]
+    @ObservationIgnored
     private var notificationObservers: [NSObjectProtocol] = []
-
-    var selectedLanguage: KeyboardLanguage? {
-        guard let selectedLanguageID else {
-            return nil
-        }
-
-        return languages.first { $0.id == selectedLanguageID }
-    }
 
     // MARK: - Initialization
     init() {
@@ -56,38 +51,46 @@ final class KeyboardLanguageService {
 
     // MARK: - Loading
     func refresh() {
-        keyLabels.refresh()
+        let currentSource = TISCopyCurrentKeyboardInputSource()?.takeRetainedValue()
+        keyLabels.setSource(currentSource, keyboardType: UInt32(LMGetKbdType()))
         let sources = availableInputSources()
 
-        inputSourcesByID = Dictionary(
-            uniqueKeysWithValues: sources.compactMap { source in
-                guard let id = source.stringValue(for: kTISPropertyInputSourceID) else {
-                    return nil
-                }
+        var byID: [String: TISInputSource] = [:]
+        var nextLanguages: [KeyboardLanguage] = []
+        var nextLanguagesByID: [String: KeyboardLanguage] = [:]
+        byID.reserveCapacity(sources.count)
+        nextLanguages.reserveCapacity(sources.count)
+        nextLanguagesByID.reserveCapacity(sources.count)
+        for source in sources {
+            guard let language = KeyboardLanguage(inputSource: source) else { continue }
+            byID[language.id] = source
+            nextLanguages.append(language)
+            nextLanguagesByID[language.id] = language
+        }
 
-                return (id, source)
-            }
-        )
-
-        languages = sources.compactMap(KeyboardLanguage.init(inputSource:))
-        selectedLanguageID = currentInputSourceID()
+        inputSourcesByID = byID
+        languagesByID = nextLanguagesByID
+        if languages != nextLanguages { languages = nextLanguages }
+        let currentID = currentSource?.stringValue(for: kTISPropertyInputSourceID)
+        updateSelectedLanguage(id: currentID)
     }
 
     func refreshSelectedLanguage() {
-        keyLabels.refresh()
-        let currentInputSourceID = currentInputSourceID()
+        let currentSource = TISCopyCurrentKeyboardInputSource()?.takeRetainedValue()
+        keyLabels.setSource(currentSource, keyboardType: UInt32(LMGetKbdType()))
+        let currentInputSourceID = currentSource?.stringValue(for: kTISPropertyInputSourceID)
 
         guard currentInputSourceID != selectedLanguageID else {
             return
         }
 
-        selectedLanguageID = currentInputSourceID
+        updateSelectedLanguage(id: currentInputSourceID)
 
         guard let currentInputSourceID else {
             return
         }
 
-        guard !languages.contains(where: { $0.id == currentInputSourceID }) else {
+        guard languagesByID[currentInputSourceID] == nil else {
             return
         }
 
@@ -103,12 +106,18 @@ final class KeyboardLanguageService {
         let status = TISSelectInputSource(inputSource)
 
         if status == noErr {
-            keyLabels.refresh()
-            selectedLanguageID = id
+            keyLabels.setSource(inputSource, keyboardType: UInt32(LMGetKbdType()))
+            updateSelectedLanguage(id: id)
         }
         else {
             refresh()
         }
+    }
+
+    private func updateSelectedLanguage(id: String?) {
+        if selectedLanguageID != id { selectedLanguageID = id }
+        let nextLanguage = id.flatMap { languagesByID[$0] }
+        if selectedLanguage != nextLanguage { selectedLanguage = nextLanguage }
     }
 
     func selectNextLanguage() {

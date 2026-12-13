@@ -18,9 +18,6 @@ struct KeyboardLanguageCycleButton: View {
         .accessibilityLabel(helpText)
         .accessibilityHint("Switches to the next enabled keyboard language")
         .help(helpText)
-        .onAppear {
-            keyboardLanguageService.refresh()
-        }
     }
 
     // MARK: - Text

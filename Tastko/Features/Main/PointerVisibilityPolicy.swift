@@ -9,7 +9,7 @@ nonisolated enum PointerVisibilityAction: Equatable {
 }
 
 // MARK: - HotCornerProgress
-nonisolated struct HotCornerProgress {
+nonisolated struct HotCornerProgress: Equatable, Sendable {
     let screenFrame: CGRect
     let elapsed: TimeInterval
     let duration: TimeInterval
