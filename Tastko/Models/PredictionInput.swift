@@ -137,10 +137,11 @@ nonisolated struct PredictionInput: Equatable, Hashable, Sendable {
         var word = matchingApostrophes(normalized.word)
         if !prefix.isEmpty {
             if usesStandardASCIICasing && prefixIsASCII && normalized.isASCII {
-                guard let suffixStart = Self.asciiAnchoredCaseInsensitiveMatch(
-                    word: word,
-                    prefix: prefix
-                )
+                guard
+                    let suffixStart = Self.asciiAnchoredCaseInsensitiveMatch(
+                        word: word,
+                        prefix: prefix
+                    )
                 else { return nil }
                 guard suffixStart < word.endIndex else { return nil }
                 if !word.hasPrefix(prefix) {
@@ -330,7 +331,8 @@ nonisolated struct PredictionInput: Equatable, Hashable, Sendable {
             for b in utf8 {
                 if !isASCIILetter(b) && b != 0x27 && b != 0x2D { return nil }
             }
-            let word = (start == candidate.startIndex && end == candidate.endIndex)
+            let word =
+                (start == candidate.startIndex && end == candidate.endIndex)
                 ? candidate : String(trimmed)
             return (word, true)
         }
@@ -357,7 +359,8 @@ nonisolated struct PredictionInput: Equatable, Hashable, Sendable {
         let c0 = (b0 >= 65 && b0 <= 90) ? b0 + 32 : b0
         let c1 = (b1 >= 65 && b1 <= 90) ? b1 + 32 : b1
         let isSepOrEnd: Bool =
-            if let b2 = bytes.next() { b2 == 0x2D || b2 == 0x5F } else { true }
+            if let b2 = bytes.next() { b2 == 0x2D || b2 == 0x5F }
+            else { true }
         guard isSepOrEnd else { return true }
         // Turkish (tr), Azerbaijani (az), and Lithuanian (lt) have locale-specific ASCII case rules.
         if (c0 == 0x74 && c1 == 0x72) || (c0 == 0x61 && c1 == 0x7A) || (c0 == 0x6C && c1 == 0x74) {

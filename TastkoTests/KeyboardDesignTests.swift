@@ -53,9 +53,45 @@ struct KeyboardDesignTests {
         }
     }
 
+    // MARK: - Key Roles
+    @Test func builtInLayoutsUseTheSameKeyRoles() {
+        for panel in BuiltInKeyboards.profile.panels {
+            // MARK: - Key Lookup
+            func role(_ action: KeyAction) -> KeycapRole? {
+                panel.buttons.first { $0.primaryAction == action }.map(KeycapRole.init(button:))
+            }
+            #expect(role(.keyStroke(KeyStroke(.a))) == .typing)
+            #expect(role(.keyStroke(KeyStroke(.space))) == .typing)
+            #expect(role(.keyStroke(KeyStroke(.leftArrow))) == .control)
+            #expect(role(.keyStroke(KeyStroke(.delete))) == .control)
+            #expect(role(.modifier(.leftShift)) == .control)
+            #expect(role(.keyStroke(KeyStroke(.return))) == .returnKey)
+        }
+    }
+
+    // MARK: - Imported Return Keys
+    @Test(arguments: [false, true])
+    func returnKeyWithOneImportedColorKeepsItsOtherDefault(importsFill: Bool) {
+        let color = PanelEditorColorComponents(red: 0.9, green: 0.4, blue: 0.2, alpha: 1)
+        let button = PanelEditorButton(
+            id: "return",
+            frame: CGRect(x: 0, y: 0, width: 46, height: 77),
+            title: "↩",
+            secondaryTitle: nil,
+            fontSize: 16,
+            backgroundColor: importsFill ? color : nil,
+            foregroundColor: importsFill ? nil : color,
+            shape: .isoReturn,
+            primaryAction: .keyStroke(KeyStroke(.return)),
+            secondaryAction: .none,
+            pressBehavior: .pressAndRelease
+        )
+        #expect(KeycapRole(button: button) == .typing)
+    }
+
     // MARK: - Adaptive Colors
     @Test @MainActor func keyColorsAdaptToAppearanceAndKeepReadableContrast() throws {
-        var backgrounds: [CGFloat] = []
+        var backgrounds: [Float] = []
         for name in [NSAppearance.Name.aqua, .darkAqua] {
             let appearance = try #require(NSAppearance(named: name))
             var label: NSColor?
@@ -64,13 +100,11 @@ struct KeyboardDesignTests {
                 label = NSColor(named: "KeyboardLabel")?.usingColorSpace(.sRGB)
                 background = NSColor(named: "KeyboardKeyFill")?.usingColorSpace(.sRGB)
             }
-            let labelLuminance = luminance(try #require(label))
-            let backgroundLuminance = luminance(try #require(background))
-            let contrast =
-                (max(labelLuminance, backgroundLuminance) + 0.05)
-                / (min(labelLuminance, backgroundLuminance) + 0.05)
-            #expect(contrast >= 4.5)
-            backgrounds.append(backgroundLuminance)
+            let ink = Color(nsColor: try #require(label))
+            let fill = Color(nsColor: try #require(background))
+            let environment = EnvironmentValues()
+            #expect(contrast(ink, fill, environment) >= 4.5)
+            backgrounds.append(luminance(fill.resolve(in: environment)))
         }
         #expect(backgrounds[0] > backgrounds[1])
     }
@@ -117,25 +151,35 @@ struct KeyboardDesignTests {
         #expect(Set(KeyboardTheme.all.map(\.id)).count == KeyboardTheme.all.count)
     }
 
-    @Test(arguments: KeyboardTheme.all.filter { $0.id != KeyboardTheme.tastko.id })
-    @MainActor func themeLabelsStayReadableOnKeys(theme: KeyboardTheme) throws {
+    // MARK: - Key Contrast
+    @Test(arguments: KeyboardTheme.all.map(\.id))
+    @MainActor func themeLabelsStayReadableOnKeys(themeID: String) {
+        let theme = KeyboardTheme.named(themeID)
         for palette in [theme.light, theme.dark].compactMap(\.self) {
-            let label = try #require(NSColor(palette.label).usingColorSpace(.sRGB))
-            let key = try #require(NSColor(palette.keyFill).usingColorSpace(.sRGB))
-            let labelLuminance = luminance(label)
-            let keyLuminance = luminance(key)
-            let contrast =
-                (max(labelLuminance, keyLuminance) + 0.05)
-                / (min(labelLuminance, keyLuminance) + 0.05)
-            #expect(contrast >= 4.5, "\(theme.name) \(palette.colorScheme) contrast \(contrast)")
+            var environment = EnvironmentValues()
+            environment.colorScheme = palette.colorScheme
+            for role in [KeycapRole.typing, .control, .returnKey] {
+                let ratio = contrast(palette.label(for: role), palette.fill(for: role), environment)
+                #expect(ratio >= 4.5, "\(theme.name) \(palette.colorScheme) \(role): \(ratio)")
+            }
+            let shifted = contrast(palette.secondaryLabel, palette.keyFill, environment)
+            #expect(shifted >= 4.5, "\(theme.name) \(palette.colorScheme) shifted: \(shifted)")
+            for ink in [palette.label, palette.secondaryLabel] {
+                let outline = contrast(ink, palette.chassis, environment)
+                #expect(outline >= 4.5, "\(theme.name) \(palette.colorScheme) outline: \(outline)")
+            }
         }
     }
 
     // MARK: - Contrast
-    private func luminance(_ color: NSColor) -> CGFloat {
-        let components = [color.redComponent, color.greenComponent, color.blueComponent].map {
-            $0 <= 0.04045 ? $0 / 12.92 : pow(($0 + 0.055) / 1.055, 2.4)
-        }
-        return components[0] * 0.2126 + components[1] * 0.7152 + components[2] * 0.0722
+    private func contrast(_ ink: Color, _ fill: Color, _ environment: EnvironmentValues) -> Float {
+        let a = luminance(ink.resolve(in: environment))
+        let b = luminance(fill.resolve(in: environment))
+        return (max(a, b) + 0.05) / (min(a, b) + 0.05)
+    }
+
+    // MARK: - Relative Luminance
+    private func luminance(_ color: Color.Resolved) -> Float {
+        color.linearRed * 0.2126 + color.linearGreen * 0.7152 + color.linearBlue * 0.0722
     }
 }

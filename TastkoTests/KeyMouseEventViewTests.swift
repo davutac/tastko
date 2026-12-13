@@ -58,6 +58,21 @@ struct KeyMouseEventViewTests {
         #expect(recorder.events == ["press", "cancel"])
     }
 
+    // MARK: - Overlapping Mouse Buttons
+    @Test func secondButtonCancelsTheFirstPressAndOwnsItsRelease() throws {
+        let view = KeyMouseEventNSView(frame: NSRect(x: 0, y: 0, width: 46, height: 77))
+        let recorder = KeyMouseEventRecorder()
+        view.delegate = recorder
+        let inside = CGPoint(x: 24, y: 32)
+        view.mouseDown(with: try mouseEvent(.leftMouseDown, at: inside, in: view))
+        view.rightMouseDown(with: try mouseEvent(.rightMouseDown, at: inside, in: view))
+        view.mouseUp(with: try mouseEvent(.leftMouseUp, at: inside, in: view))
+        #expect(recorder.events == ["press", "cancel", "press"])
+        view.rightMouseUp(with: try mouseEvent(.rightMouseUp, at: inside, in: view))
+        #expect(recorder.events == ["press", "cancel", "press", "release"])
+    }
+
+    // MARK: - Return Drag
     @Test func draggingIntoReturnCutoutCancelsTyping() throws {
         let view = KeyMouseEventNSView(frame: NSRect(x: 0, y: 0, width: 46, height: 77))
         view.hitRegion = .isoReturn
@@ -153,7 +168,8 @@ private final class KeyMouseEventRecorder: KeyMouseEventNSViewDelegate {
         _ view: KeyMouseEventNSView,
         didBegin button: KeyMouseButton,
         at point: CGPoint,
-        time: TimeInterval
+        time: TimeInterval,
+        clickCount: Int
     ) {
         if disposition != .standard { events.append("begin") }
     }

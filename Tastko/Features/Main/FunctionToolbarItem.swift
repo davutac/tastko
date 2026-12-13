@@ -1,4 +1,4 @@
-import Foundation
+import CoreGraphics
 
 // MARK: - FunctionToolbarAction
 nonisolated enum FunctionToolbarAction: Equatable {
@@ -24,78 +24,79 @@ nonisolated struct FunctionToolbarItem: Identifiable {
             snapshot.pressedKeys.contains(key)
         case .system(let control):
             snapshot.pressedControls.contains(control)
+                || control.virtualKey.map(snapshot.pressedKeys.contains) == true
                 || (id > 0 && id <= Self.functionKeys.count
                     && snapshot.pressedKeys.contains(Self.functionKeys[id - 1]))
         }
     }
 
-    // MARK: - Rows
-    static func items(functionIsActive: Bool) -> [FunctionToolbarItem] {
-        functionIsActive ? functionKeyRowItems : systemRowItems
+    // MARK: - Input
+    var button: PanelEditorButton {
+        let primary: KeyAction =
+            switch action {
+            case .key(let key): .keyStroke(KeyStroke(key))
+            case .system(let control): .system(control)
+            }
+        return PanelEditorButton(
+            id: "function-slot-\(id)",
+            frame: .zero,
+            title: title,
+            secondaryTitle: nil,
+            fontSize: 12,
+            backgroundColor: nil,
+            foregroundColor: nil,
+            shape: .rectangle,
+            primaryAction: primary,
+            secondaryAction: primary.addingShiftModifier,
+            pressBehavior: .pressAndRelease
+        )
     }
 
-    private static let escapeItem = FunctionToolbarItem(
-        id: 0,
-        title: "esc",
-        symbol: nil,
-        action: .key(.escape)
-    )
+    // MARK: - Rows
+    static func items(
+        functionIsActive: Bool,
+        standardKeys: Bool = false,
+        map: FunctionKeyMap = .fallback
+    ) -> [FunctionToolbarItem] {
+        let showNumbers = standardKeys != functionIsActive
+        let escape = Self(id: 0, title: "esc", symbol: nil, action: .key(.escape))
+        return [escape]
+            + functionKeys.enumerated().map { index, key in
+                let slot = index + 1
+                if !showNumbers, let control = map.controls[slot] {
+                    return Self(
+                        id: slot,
+                        title: control.presentation.title,
+                        symbol: control.presentation.symbol,
+                        action: .system(control)
+                    )
+                }
+                return Self(id: slot, title: "F\(slot)", symbol: nil, action: .key(key))
+            }
+    }
+}
 
-    private static let functionKeyRowItems: [FunctionToolbarItem] =
-        [escapeItem]
-        + functionKeys.enumerated().map { index, key in
-            FunctionToolbarItem(
-                id: index + 1,
-                title: "F\(index + 1)",
-                symbol: nil,
-                action: .key(key)
-            )
+// MARK: - System Key Labels
+nonisolated extension SystemControl {
+    var presentation: (title: String, symbol: String) {
+        switch self {
+        case .brightnessDown: ("Decrease brightness", "sun.min")
+        case .brightnessUp: ("Increase brightness", "sun.max")
+        case .missionControl: ("Mission Control", "rectangle.3.group")
+        case .spotlight: ("Spotlight", "magnifyingglass")
+        case .launchpad: ("Launchpad", "square.grid.3x3")
+        case .dictation: ("Dictation", "mic")
+        case .doNotDisturb: ("Do Not Disturb", "moon")
+        case .keyboardLayoutSelect: ("Input source", "globe")
+        case .illuminationDown: ("Decrease keyboard brightness", "light.min")
+        case .illuminationUp: ("Increase keyboard brightness", "light.max")
+        case .illuminationToggle: ("Toggle keyboard backlight", "keyboard")
+        case .previousTrack: ("Previous track", "backward.end")
+        case .playPause: ("Play or pause", "playpause")
+        case .nextTrack: ("Next track", "forward.end")
+        case .mute: ("Mute", "speaker.slash")
+        case .volumeDown: ("Decrease volume", "speaker.wave.1")
+        case .volumeUp: ("Increase volume", "speaker.wave.3")
         }
-
-    private static let systemRowItems: [FunctionToolbarItem] = [escapeItem] + systemItems
-
-    private static let systemItems: [FunctionToolbarItem] = [
-        .init(
-            id: 1,
-            title: "Decrease brightness",
-            symbol: "sun.min",
-            action: .system(.brightnessDown)
-        ),
-        .init(
-            id: 2,
-            title: "Increase brightness",
-            symbol: "sun.max",
-            action: .system(.brightnessUp)
-        ),
-        .init(
-            id: 3,
-            title: "Mission Control",
-            symbol: "rectangle.3.group",
-            action: .system(.missionControl)
-        ),
-        .init(id: 4, title: "Spotlight", symbol: "magnifyingglass", action: .system(.spotlight)),
-        .init(id: 5, title: "F5", symbol: nil, action: .key(.f5)),
-        .init(id: 6, title: "F6", symbol: nil, action: .key(.f6)),
-        .init(
-            id: 7,
-            title: "Previous track",
-            symbol: "backward.end",
-            action: .system(.previousTrack)
-        ),
-        .init(id: 8, title: "Play or pause", symbol: "playpause", action: .system(.playPause)),
-        .init(id: 9, title: "Next track", symbol: "forward.end", action: .system(.nextTrack)),
-        .init(id: 10, title: "Mute", symbol: "speaker.slash", action: .system(.mute)),
-        .init(
-            id: 11,
-            title: "Decrease volume",
-            symbol: "speaker.wave.1",
-            action: .system(.volumeDown)
-        ),
-        .init(
-            id: 12,
-            title: "Increase volume",
-            symbol: "speaker.wave.3",
-            action: .system(.volumeUp)
-        ),
-    ]
+    }
 }

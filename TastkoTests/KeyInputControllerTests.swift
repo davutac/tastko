@@ -20,6 +20,30 @@ struct KeyInputControllerTests {
         )
     }
 
+    // MARK: - Built-in Layouts
+    @Test(arguments: BuiltInKeyboards.profile.panels)
+    func builtInLayoutsDeliverShiftedAndPlainKeys(_ panel: PanelEditorPanel) throws {
+        let controller = makeController()
+        let shift = try #require(
+            panel.buttons.first { $0.primaryAction == .modifier(.leftShift) }
+        )
+        let letter = try #require(
+            panel.buttons.first { $0.primaryAction == .keyStroke(KeyStroke(.a)) }
+        )
+        for key in [shift, letter, letter] {
+            controller.press(key, with: .leftClick)
+            controller.release(key)
+        }
+        #expect(
+            poster.events == [
+                .key(.leftShift, [.shift], true),
+                .key(.a, [.shift], true), .key(.a, [.shift], false),
+                .key(.leftShift, [], false),
+                .key(.a, [], true), .key(.a, [], false),
+            ]
+        )
+    }
+
     // MARK: - Taps
     @Test func oneShotModifierLatchesAndTheNextKeyConsumesIt() {
         let controller = makeController()
@@ -50,14 +74,17 @@ struct KeyInputControllerTests {
         #expect(keyboard.latchedModifiers.isEmpty)
     }
 
-    @Test func functionModifierTogglesTheFnHold() {
+    // MARK: - Fn Selection
+    @Test func functionModifierLatchesForOneKey() {
         let controller = makeController()
         let fn = button(.modifier(.function), behavior: .oneShot)
         controller.press(fn, with: .leftClick)
-        #expect(keyboard.heldModifiers == [.function])
+        #expect(keyboard.latchedModifiers == [.function])
         #expect(controller.isEngaged(fn))
-        controller.press(fn, with: .leftClick)
-        #expect(keyboard.heldModifiers.isEmpty)
+        controller.release(fn)
+        controller.activate(button(.keyStroke(KeyStroke(.f3))), with: .leftClick)
+        #expect(keyboard.effectiveModifiers.isEmpty)
+        #expect(poster.events.last == .key(.function, [], false))
     }
 
     @Test func accessibilityActivationTapsWithoutHoldingOrSound() {
@@ -69,7 +96,7 @@ struct KeyInputControllerTests {
 
     @Test func functionToolbarToggleRunsTheWindowAction() {
         var toggles = 0
-        let controller = makeController { toggles += 1 }
+        let controller = makeController(toggleFunctionToolbar: { toggles += 1 })
         controller.press(button(.toggleFunctionToolbar), with: .leftClick)
         #expect(toggles == 1)
         #expect(poster.events.isEmpty)
@@ -137,9 +164,10 @@ struct KeyInputControllerTests {
     @Test func functionToolbarKeyCarriesLatchedModifiers() {
         let controller = makeController()
         controller.press(button(.modifier(.leftCommand), behavior: .oneShot), with: .leftClick)
-        controller.press(
-            FunctionToolbarItem(id: 3, title: "F3", symbol: nil, action: .key(.f3))
-        )
+        let slot = FunctionToolbarItem(id: 3, title: "F3", symbol: nil, action: .key(.f3)).button
+        controller.press(slot, with: .leftClick)
+        #expect(poster.events.last == .key(.f3, [.command], true))
+        controller.release(slot)
         #expect(
             poster.events == [
                 .key(.leftCommand, [.command], true),
@@ -149,9 +177,235 @@ struct KeyInputControllerTests {
         )
     }
 
+    // MARK: - Modifier Selection
+    @Test(arguments: ModifierKey.allCases)
+    func doubleClickLocksWithoutAnotherKeyDown(_ modifier: ModifierKey) throws {
+        var time: TimeInterval = 10
+        let controller = makeController(uptime: { time })
+        let key = button(.modifier(modifier), behavior: .oneShot)
+        controller.press(key, with: .leftClick)
+        controller.release(key)
+        #expect(controller.isEngaged(key))
+        #expect(!controller.isLocked(key))
+        time += 0.01
+        controller.press(key, with: .leftClick)
+        controller.release(key)
+        #expect(keyboard.latchedModifiers.isEmpty)
+        #expect(keyboard.lockedModifiers == [modifier])
+        #expect(controller.isLocked(key))
+        #expect(poster.events == [.key(modifier.key, modifier.modifiers, true)])
+        let escape = button(.keyStroke(KeyStroke(.escape)))
+        for _ in 0..<2 { controller.activate(escape, with: .leftClick) }
+        #expect(
+            poster.events.suffix(4).allSatisfy {
+                $0 == .key(.escape, modifier.modifiers, true)
+                    || $0 == .key(.escape, modifier.modifiers, false)
+            }
+        )
+        #expect(controller.isLocked(key))
+        controller.activate(key, with: .leftClick)
+        #expect(poster.events.last == .key(modifier.key, [], false))
+        #expect(!controller.isEngaged(key))
+        #expect(!controller.isLocked(key))
+    }
+
+    // MARK: - AppKit Multi-Click Gestures
+    @Test(arguments: [false, true])
+    func appKitClickCountSurvivesDelayedDeliveryAndMouseUpEntry(_ enterOnRelease: Bool) {
+        var now: TimeInterval = 10
+        let controller = makeController(
+            options: .init(enterOnRelease: enterOnRelease, rightClick: .leftClick),
+            uptime: { now }
+        )
+        let shift = button(.modifier(.leftShift), behavior: .oneShot)
+
+        // MARK: - Pointer Activation
+        func click(_ count: Int) {
+            controller.pointerDown(shift, at: .zero, time: now, clickCount: count)
+            controller.press(shift, with: .leftClick)
+            controller.release(shift)
+        }
+
+        click(1)
+        now += 10
+        click(2)
+        #expect(controller.isLocked(shift))
+        click(3)
+        #expect(!controller.isEngaged(shift))
+        click(1)
+        now += 0.01
+        click(1)
+        #expect(!controller.isEngaged(shift))
+    }
+
+    // MARK: - Separate Clicks
+    @Test func slowSelectionAndOppositeSideReleaseTheOriginalModifier() {
+        var time: TimeInterval = 10
+        let controller = makeController(uptime: { time })
+        let left = button(.modifier(.leftShift), behavior: .oneShot)
+        let right = button(.modifier(.rightShift), behavior: .oneShot)
+        controller.activate(left, with: .leftClick)
+        #expect(controller.isEngaged(right))
+        time += 5
+        controller.activate(left, with: .leftClick)
+        #expect(!controller.isEngaged(right))
+        controller.toggleLock(right)
+        #expect(controller.isLocked(left))
+        controller.activate(left, with: .leftClick)
+        #expect(keyboard.effectiveModifiers.isEmpty)
+        #expect(
+            poster.events == [
+                .key(.leftShift, .shift, true), .key(.leftShift, [], false),
+                .key(.rightShift, .shift, true), .key(.rightShift, [], false),
+            ]
+        )
+    }
+
+    // MARK: - Do Not Lock
+    @Test func momentaryModifiersOnlyApplyWhilePressed() {
+        let controller = makeController()
+        let shift = button(.modifier(.rightShift), behavior: .momentary)
+        let a = button(.keyStroke(KeyStroke(.a)))
+        controller.press(shift, with: .leftClick)
+        #expect(controller.isEngaged(shift))
+        #expect(keyboard.latchedModifiers.isEmpty)
+        controller.activate(a, with: .leftClick)
+        #expect(controller.isEngaged(shift))
+        controller.release(shift)
+        #expect(!controller.isEngaged(shift))
+        #expect(
+            poster.events == [
+                .key(.rightShift, .shift, true), .key(.a, .shift, true),
+                .key(.a, .shift, false), .key(.rightShift, [], false),
+            ]
+        )
+    }
+
+    // MARK: - Recorded Shortcuts
+    @Test func explicitShortcutIgnoresUnrelatedLatchAndKeepsItsLabel() throws {
+        let controller = makeController()
+        let undo = button(.keyStroke(KeyStroke(.z, modifiers: .command)))
+        try keyboard.toggleLatch(.leftShift)
+        #expect(controller.resolve(undo).title == undo.title)
+        controller.press(undo, with: .leftClick)
+        controller.release(undo)
+        #expect(
+            poster.events == [
+                .key(.leftShift, .shift, true), .key(.leftShift, [], false),
+                .key(.leftCommand, .command, true), .key(.z, .command, true),
+                .key(.z, .command, false), .key(.leftCommand, [], false),
+            ]
+        )
+    }
+
+    // MARK: - Fn Navigation
+    @Test(arguments: [
+        (Key.delete, Key.forwardDelete), (.return, .keypadEnter),
+        (.upArrow, .pageUp), (.downArrow, .pageDown),
+        (.leftArrow, .home), (.rightArrow, .end),
+    ])
+    func fnChangesTheLegendAndThePairedKey(_ source: Key, _ destination: Key) throws {
+        let controller = makeController()
+        let key = button(.keyStroke(KeyStroke(source)))
+        try keyboard.toggleLatch(.function)
+        #expect(controller.resolve(key).title == destination.panelEditorDisplayTitle)
+        controller.press(key, with: .leftClick)
+        controller.release(key)
+        #expect(
+            poster.events == [
+                .key(.function, .function, true), .key(destination, .function, true),
+                .key(destination, .function, false), .key(.function, [], false),
+            ]
+        )
+        #expect(controller.resolve(key).leftClickAction == .keyStroke(KeyStroke(source)))
+    }
+
+    // MARK: - Mouse Up
+    @Test func mouseUpOnlyTypesInsideAndNeverReplaysCancelledSessions() throws {
+        let controller = makeController(
+            options: .init(enterOnRelease: true, rightClick: .leftClick)
+        )
+        let escape = button(.keyStroke(KeyStroke(.escape)))
+        controller.press(escape, with: .leftClick)
+        #expect(poster.events.isEmpty)
+        controller.cancel(escape)
+        controller.release(escape)
+        controller.press(escape, with: .leftClick)
+        keyboard.cancelPresses()
+        controller.release(escape)
+        #expect(poster.events.isEmpty)
+        controller.press(escape, with: .rightClick)
+        #expect(poster.events.isEmpty)
+        try keyboard.toggleLatch(.rightOption)
+        controller.release(escape)
+        #expect(
+            poster.events == [
+                .key(.rightOption, .option, true), .key(.escape, .option, true),
+                .key(.escape, .option, false), .key(.rightOption, [], false),
+            ]
+        )
+        #expect(soundPlayer.playedSoundIDs.count == 1)
+    }
+
+    // MARK: - Right Click
+    @Test func ignoredRightClickLeavesTheLatchForTheNextRealPress() throws {
+        let controller = makeController(options: .init(enterOnRelease: false, rightClick: nil))
+        let key = button(.keyStroke(KeyStroke(.a)))
+        try keyboard.toggleLatch(.leftCommand)
+        controller.press(key, with: .rightClick)
+        controller.release(key)
+        #expect(poster.events.count == 1)
+        #expect(keyboard.latchedModifiers == [.leftCommand])
+        #expect(soundPlayer.playedSoundIDs.isEmpty)
+        controller.activate(key, with: .leftClick)
+        #expect(keyboard.effectiveModifiers.isEmpty)
+    }
+
+    // MARK: - Sticky Macro
+    @Test func stickyMacroRepeatsUntilReactivated() async throws {
+        let controller = makeController(timing: KeyRepeatTiming(delay: .zero, interval: .zero))
+        let macro = button(.macro([.key(KeyStroke(.a)), .key(KeyStroke(.b))]), behavior: .sticky)
+        controller.press(macro, with: .leftClick)
+        controller.release(macro)
+        #expect(controller.isEngaged(macro))
+        try await waitUntil { poster.events.count >= 4 }
+        controller.activate(macro, with: .leftClick)
+        #expect(!controller.isEngaged(macro))
+        #expect(
+            poster.events.prefix(4) == [
+                .key(.a, [], true), .key(.b, [], true), .keyRepeat(.a, []), .keyRepeat(.b, []),
+            ]
+        )
+        #expect(poster.events.suffix(2) == [.key(.a, [], false), .key(.b, [], false)])
+        let count = poster.events.count
+        try await Task.sleep(for: .milliseconds(10))
+        #expect(poster.events.count == count)
+    }
+
+    // MARK: - Sticky Key Cleanup
+    @Test func stickyKeyStopsOnSessionChangeAndCanRestart() {
+        let controller = makeController()
+        let key = button(.keyStroke(KeyStroke(.delete)), behavior: .sticky)
+        controller.activate(key, with: .leftClick)
+        #expect(controller.isEngaged(key))
+        keyboard.cancelPresses()
+        #expect(!controller.isEngaged(key))
+        controller.activate(key, with: .leftClick)
+        #expect(controller.isEngaged(key))
+        controller.cancel(key)
+        #expect(
+            poster.events == [
+                .key(.delete, [], true), .key(.delete, [], false),
+                .key(.delete, [], true), .key(.delete, [], false),
+            ]
+        )
+    }
+
     // MARK: - Fixtures
     private func makeController(
         timing: KeyRepeatTiming = KeyRepeatTiming(delay: .seconds(60), interval: .seconds(60)),
+        options: KeyPointerOptions = .init(enterOnRelease: false, rightClick: .rightClick),
+        uptime: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime },
         toggleFunctionToolbar: @escaping @MainActor () -> Void = {}
     ) -> KeyInputController {
         let suite = UserDefaults(suiteName: "KeyInputControllerTests-\(UUID().uuidString)")!
@@ -163,6 +417,8 @@ struct KeyInputControllerTests {
                 preference: Defaults.Key("buttonSound", default: .keyClick, suite: suite)
             ),
             timing: timing,
+            pointerOptions: { options },
+            uptime: uptime,
             toggleFunctionToolbar: toggleFunctionToolbar
         )
     }

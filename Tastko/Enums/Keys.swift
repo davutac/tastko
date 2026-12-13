@@ -122,10 +122,60 @@ nonisolated enum Key: UInt16, CaseIterable, Codable, Hashable, Sendable {
     case rightArrow = 0x7C
     case downArrow = 0x7D
     case upArrow = 0x7E
+    case launchpad = 0x83
+    case missionControl = 0xA0
+    case dictation = 0xB0
+    case spotlight = 0xB1
+    case doNotDisturb = 0xB2
+    case keyboardLayoutSelect = 0xB3
 
     // MARK: - Core Graphics
     var cgKeyCode: CGKeyCode {
         rawValue
+    }
+
+    // MARK: - Fn Layer
+    var functionVariant: Key {
+        switch self {
+        case .delete: .forwardDelete
+        case .return: .keypadEnter
+        case .leftArrow: .home
+        case .rightArrow: .end
+        case .upArrow: .pageUp
+        case .downArrow: .pageDown
+        default: self
+        }
+    }
+
+    // MARK: - Event Flags
+    /// macOS marks these events even when the user isn't holding Fn or a keypad modifier.
+    /// Keep these bits out of the modifier state used to resolve the next key.
+    var intrinsicModifiers: KeyModifiers {
+        switch self {
+        case .f1, .f2, .f3, .f4, .f5, .f6, .f7, .f8, .f9, .f10, .f11, .f12,
+            .f13, .f14, .f15, .f16, .f17, .f18, .f19, .f20,
+            .home, .end, .pageUp, .pageDown, .forwardDelete, .help,
+            .leftArrow, .rightArrow, .upArrow, .downArrow,
+            .missionControl, .dictation, .spotlight, .doNotDisturb, .launchpad:
+            .function
+        case .keypad0, .keypad1, .keypad2, .keypad3, .keypad4, .keypad5, .keypad6,
+            .keypad7, .keypad8, .keypad9, .keypadDecimal, .keypadMultiply, .keypadPlus,
+            .keypadDivide, .keypadMinus, .keypadEquals,
+            .jisKeypadComma:
+            .numericPad
+        default:
+            []
+        }
+    }
+
+    // MARK: - System-Control Codes
+    var isSystemControl: Bool {
+        switch self {
+        case .volumeUp, .volumeDown, .mute, .launchpad, .missionControl, .dictation, .spotlight,
+            .doNotDisturb, .keyboardLayoutSelect:
+            true
+        default: false
+        }
     }
 }
 
@@ -247,5 +297,10 @@ nonisolated struct KeyStroke: Codable, Hashable, Sendable {
     init(_ key: Key, modifiers: KeyModifiers = []) {
         self.key = key
         self.modifiers = modifiers
+    }
+
+    // MARK: - Resolution
+    var applyingFunctionLayer: Self {
+        modifiers.contains(.function) ? Self(key.functionVariant, modifiers: modifiers) : self
     }
 }

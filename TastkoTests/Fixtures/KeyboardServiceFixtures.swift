@@ -125,11 +125,15 @@ final class FailingCapsLockState {
 @MainActor
 final class FakeSystemControlPerformer: SystemControlPerforming {
     var controls: [SystemControl] = []
+    var phases: [SystemControlPhase] = []
+    var flags: [KeyModifiers] = []
     var shouldFail = false
 
     // MARK: - Execution
-    func perform(_ control: SystemControl) async throws {
+    func send(_ control: SystemControl, phase: SystemControlPhase, modifiers: KeyModifiers) throws {
         if shouldFail { throw KeyboardServiceError.deliveryFailed("System control unavailable") }
-        controls.append(control)
+        if phase == .down { controls.append(control) }
+        phases.append(phase)
+        flags.append(modifiers)
     }
 }

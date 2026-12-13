@@ -392,7 +392,9 @@ nonisolated struct SwipeDecoder: Sendable {
                                 let bLo = index.bucketOffsets[b]
                                 let bHi = index.bucketOffsets[b &+ 1]
                                 guard bLo < bHi else { continue }
-                                if lengthsPtr[bHi &- 1] < minLenLoose || lengthsPtr[bLo] > maxLenLoose {
+                                if lengthsPtr[bHi &- 1] < minLenLoose
+                                    || lengthsPtr[bLo] > maxLenLoose
+                                {
                                     continue
                                 }
                                 var lo = bLo
@@ -641,84 +643,164 @@ nonisolated struct SwipeDecoder: Sendable {
         if n == 32, extraIDs.isEmpty {
             // Fast SIMD8<Float> path over lazily cached 32-point templates per `(start, end)` bucket.
             let gx0 = SIMD8<Float>(
-                Float(gesture.points[0].x), Float(gesture.points[1].x), Float(gesture.points[2].x),
-                Float(gesture.points[3].x), Float(gesture.points[4].x), Float(gesture.points[5].x),
-                Float(gesture.points[6].x), Float(gesture.points[7].x)
+                Float(gesture.points[0].x),
+                Float(gesture.points[1].x),
+                Float(gesture.points[2].x),
+                Float(gesture.points[3].x),
+                Float(gesture.points[4].x),
+                Float(gesture.points[5].x),
+                Float(gesture.points[6].x),
+                Float(gesture.points[7].x)
             )
             let gx1 = SIMD8<Float>(
-                Float(gesture.points[8].x), Float(gesture.points[9].x), Float(gesture.points[10].x),
-                Float(gesture.points[11].x), Float(gesture.points[12].x), Float(gesture.points[13].x),
-                Float(gesture.points[14].x), Float(gesture.points[15].x)
+                Float(gesture.points[8].x),
+                Float(gesture.points[9].x),
+                Float(gesture.points[10].x),
+                Float(gesture.points[11].x),
+                Float(gesture.points[12].x),
+                Float(gesture.points[13].x),
+                Float(gesture.points[14].x),
+                Float(gesture.points[15].x)
             )
             let gx2 = SIMD8<Float>(
-                Float(gesture.points[16].x), Float(gesture.points[17].x), Float(gesture.points[18].x),
-                Float(gesture.points[19].x), Float(gesture.points[20].x), Float(gesture.points[21].x),
-                Float(gesture.points[22].x), Float(gesture.points[23].x)
+                Float(gesture.points[16].x),
+                Float(gesture.points[17].x),
+                Float(gesture.points[18].x),
+                Float(gesture.points[19].x),
+                Float(gesture.points[20].x),
+                Float(gesture.points[21].x),
+                Float(gesture.points[22].x),
+                Float(gesture.points[23].x)
             )
             let gx3 = SIMD8<Float>(
-                Float(gesture.points[24].x), Float(gesture.points[25].x), Float(gesture.points[26].x),
-                Float(gesture.points[27].x), Float(gesture.points[28].x), Float(gesture.points[29].x),
-                Float(gesture.points[30].x), Float(gesture.points[31].x)
+                Float(gesture.points[24].x),
+                Float(gesture.points[25].x),
+                Float(gesture.points[26].x),
+                Float(gesture.points[27].x),
+                Float(gesture.points[28].x),
+                Float(gesture.points[29].x),
+                Float(gesture.points[30].x),
+                Float(gesture.points[31].x)
             )
             let gy0 = SIMD8<Float>(
-                Float(gesture.points[0].y), Float(gesture.points[1].y), Float(gesture.points[2].y),
-                Float(gesture.points[3].y), Float(gesture.points[4].y), Float(gesture.points[5].y),
-                Float(gesture.points[6].y), Float(gesture.points[7].y)
+                Float(gesture.points[0].y),
+                Float(gesture.points[1].y),
+                Float(gesture.points[2].y),
+                Float(gesture.points[3].y),
+                Float(gesture.points[4].y),
+                Float(gesture.points[5].y),
+                Float(gesture.points[6].y),
+                Float(gesture.points[7].y)
             )
             let gy1 = SIMD8<Float>(
-                Float(gesture.points[8].y), Float(gesture.points[9].y), Float(gesture.points[10].y),
-                Float(gesture.points[11].y), Float(gesture.points[12].y), Float(gesture.points[13].y),
-                Float(gesture.points[14].y), Float(gesture.points[15].y)
+                Float(gesture.points[8].y),
+                Float(gesture.points[9].y),
+                Float(gesture.points[10].y),
+                Float(gesture.points[11].y),
+                Float(gesture.points[12].y),
+                Float(gesture.points[13].y),
+                Float(gesture.points[14].y),
+                Float(gesture.points[15].y)
             )
             let gy2 = SIMD8<Float>(
-                Float(gesture.points[16].y), Float(gesture.points[17].y), Float(gesture.points[18].y),
-                Float(gesture.points[19].y), Float(gesture.points[20].y), Float(gesture.points[21].y),
-                Float(gesture.points[22].y), Float(gesture.points[23].y)
+                Float(gesture.points[16].y),
+                Float(gesture.points[17].y),
+                Float(gesture.points[18].y),
+                Float(gesture.points[19].y),
+                Float(gesture.points[20].y),
+                Float(gesture.points[21].y),
+                Float(gesture.points[22].y),
+                Float(gesture.points[23].y)
             )
             let gy3 = SIMD8<Float>(
-                Float(gesture.points[24].y), Float(gesture.points[25].y), Float(gesture.points[26].y),
-                Float(gesture.points[27].y), Float(gesture.points[28].y), Float(gesture.points[29].y),
-                Float(gesture.points[30].y), Float(gesture.points[31].y)
+                Float(gesture.points[24].y),
+                Float(gesture.points[25].y),
+                Float(gesture.points[26].y),
+                Float(gesture.points[27].y),
+                Float(gesture.points[28].y),
+                Float(gesture.points[29].y),
+                Float(gesture.points[30].y),
+                Float(gesture.points[31].y)
             )
             let shx0 = SIMD8<Float>(
-                Float(gesture.shape[0].x), Float(gesture.shape[1].x), Float(gesture.shape[2].x),
-                Float(gesture.shape[3].x), Float(gesture.shape[4].x), Float(gesture.shape[5].x),
-                Float(gesture.shape[6].x), Float(gesture.shape[7].x)
+                Float(gesture.shape[0].x),
+                Float(gesture.shape[1].x),
+                Float(gesture.shape[2].x),
+                Float(gesture.shape[3].x),
+                Float(gesture.shape[4].x),
+                Float(gesture.shape[5].x),
+                Float(gesture.shape[6].x),
+                Float(gesture.shape[7].x)
             )
             let shx1 = SIMD8<Float>(
-                Float(gesture.shape[8].x), Float(gesture.shape[9].x), Float(gesture.shape[10].x),
-                Float(gesture.shape[11].x), Float(gesture.shape[12].x), Float(gesture.shape[13].x),
-                Float(gesture.shape[14].x), Float(gesture.shape[15].x)
+                Float(gesture.shape[8].x),
+                Float(gesture.shape[9].x),
+                Float(gesture.shape[10].x),
+                Float(gesture.shape[11].x),
+                Float(gesture.shape[12].x),
+                Float(gesture.shape[13].x),
+                Float(gesture.shape[14].x),
+                Float(gesture.shape[15].x)
             )
             let shx2 = SIMD8<Float>(
-                Float(gesture.shape[16].x), Float(gesture.shape[17].x), Float(gesture.shape[18].x),
-                Float(gesture.shape[19].x), Float(gesture.shape[20].x), Float(gesture.shape[21].x),
-                Float(gesture.shape[22].x), Float(gesture.shape[23].x)
+                Float(gesture.shape[16].x),
+                Float(gesture.shape[17].x),
+                Float(gesture.shape[18].x),
+                Float(gesture.shape[19].x),
+                Float(gesture.shape[20].x),
+                Float(gesture.shape[21].x),
+                Float(gesture.shape[22].x),
+                Float(gesture.shape[23].x)
             )
             let shx3 = SIMD8<Float>(
-                Float(gesture.shape[24].x), Float(gesture.shape[25].x), Float(gesture.shape[26].x),
-                Float(gesture.shape[27].x), Float(gesture.shape[28].x), Float(gesture.shape[29].x),
-                Float(gesture.shape[30].x), Float(gesture.shape[31].x)
+                Float(gesture.shape[24].x),
+                Float(gesture.shape[25].x),
+                Float(gesture.shape[26].x),
+                Float(gesture.shape[27].x),
+                Float(gesture.shape[28].x),
+                Float(gesture.shape[29].x),
+                Float(gesture.shape[30].x),
+                Float(gesture.shape[31].x)
             )
             let shy0 = SIMD8<Float>(
-                Float(gesture.shape[0].y), Float(gesture.shape[1].y), Float(gesture.shape[2].y),
-                Float(gesture.shape[3].y), Float(gesture.shape[4].y), Float(gesture.shape[5].y),
-                Float(gesture.shape[6].y), Float(gesture.shape[7].y)
+                Float(gesture.shape[0].y),
+                Float(gesture.shape[1].y),
+                Float(gesture.shape[2].y),
+                Float(gesture.shape[3].y),
+                Float(gesture.shape[4].y),
+                Float(gesture.shape[5].y),
+                Float(gesture.shape[6].y),
+                Float(gesture.shape[7].y)
             )
             let shy1 = SIMD8<Float>(
-                Float(gesture.shape[8].y), Float(gesture.shape[9].y), Float(gesture.shape[10].y),
-                Float(gesture.shape[11].y), Float(gesture.shape[12].y), Float(gesture.shape[13].y),
-                Float(gesture.shape[14].y), Float(gesture.shape[15].y)
+                Float(gesture.shape[8].y),
+                Float(gesture.shape[9].y),
+                Float(gesture.shape[10].y),
+                Float(gesture.shape[11].y),
+                Float(gesture.shape[12].y),
+                Float(gesture.shape[13].y),
+                Float(gesture.shape[14].y),
+                Float(gesture.shape[15].y)
             )
             let shy2 = SIMD8<Float>(
-                Float(gesture.shape[16].y), Float(gesture.shape[17].y), Float(gesture.shape[18].y),
-                Float(gesture.shape[19].y), Float(gesture.shape[20].y), Float(gesture.shape[21].y),
-                Float(gesture.shape[22].y), Float(gesture.shape[23].y)
+                Float(gesture.shape[16].y),
+                Float(gesture.shape[17].y),
+                Float(gesture.shape[18].y),
+                Float(gesture.shape[19].y),
+                Float(gesture.shape[20].y),
+                Float(gesture.shape[21].y),
+                Float(gesture.shape[22].y),
+                Float(gesture.shape[23].y)
             )
             let shy3 = SIMD8<Float>(
-                Float(gesture.shape[24].y), Float(gesture.shape[25].y), Float(gesture.shape[26].y),
-                Float(gesture.shape[27].y), Float(gesture.shape[28].y), Float(gesture.shape[29].y),
-                Float(gesture.shape[30].y), Float(gesture.shape[31].y)
+                Float(gesture.shape[24].y),
+                Float(gesture.shape[25].y),
+                Float(gesture.shape[26].y),
+                Float(gesture.shape[27].y),
+                Float(gesture.shape[28].y),
+                Float(gesture.shape[29].y),
+                Float(gesture.shape[30].y),
+                Float(gesture.shape[31].y)
             )
 
             // Ensure all buckets touched by `bucketSpans` have cached SIMD32 templates.
@@ -801,7 +883,8 @@ nonisolated struct SwipeDecoder: Sendable {
                     else {
                         var bucketEndpoint = [Double](repeating: .infinity, count: bucketCount)
                         for span in bucketSpans {
-                            bucketEndpoint[span.bucket] = startCost[span.startK] + endCost[span.endK]
+                            bucketEndpoint[span.bucket] =
+                                startCost[span.startK] + endCost[span.endK]
                         }
                         index.wordBuckets.withUnsafeBufferPointer { wbBuf in
                             index.bucketOffsets.withUnsafeBufferPointer { bOffBuf in
@@ -841,180 +924,157 @@ nonisolated struct SwipeDecoder: Sendable {
                 pool.reserveCapacity(p.prefilter)
                 for i in 0..<p.prefilter { pool.append(roughItems[i].handle) }
             }
-        grid.centres.withUnsafeBufferPointer { centresBuf in
-            index.pairDist.withUnsafeBufferPointer { distBuf in
-                index.invPairDist.withUnsafeBufferPointer { invDistBuf in
-                    index.seqOffsets.withUnsafeBufferPointer { seqOffBuf in
-                        index.packedSeq.withUnsafeBufferPointer { seqBuf in
-                            index.lengths.withUnsafeBufferPointer { lengthsBuf in
-                                index.unigramBytes.withUnsafeBufferPointer { uniBuf in
-                                    gesture.points.withUnsafeBufferPointer { gPtsBuf in
-                                        gesture.shape.withUnsafeBufferPointer { gShpBuf in
-                                            let centresPtr = centresBuf.baseAddress!
-                                            let distPtr = distBuf.baseAddress!
-                                            let invDistPtr = invDistBuf.baseAddress!
-                                            let seqOffPtr = seqOffBuf.baseAddress!
-                                            let seqPtr = seqBuf.baseAddress!
-                                            let lengthsPtr = lengthsBuf.baseAddress!
-                                            let uniPtr = uniBuf.baseAddress!
-                                            let gPtsPtr = gPtsBuf.baseAddress!
-                                            let gShpPtr = gShpBuf.baseAddress!
-                                            let g0 = gPtsPtr[0]
-                                            let gLast = gPtsPtr[n &- 1]
-                                            let sh0 = gShpPtr[0]
-                                            let shLast = gShpPtr[n &- 1]
+            grid.centres.withUnsafeBufferPointer { centresBuf in
+                index.pairDist.withUnsafeBufferPointer { distBuf in
+                    index.invPairDist.withUnsafeBufferPointer { invDistBuf in
+                        index.seqOffsets.withUnsafeBufferPointer { seqOffBuf in
+                            index.packedSeq.withUnsafeBufferPointer { seqBuf in
+                                index.lengths.withUnsafeBufferPointer { lengthsBuf in
+                                    index.unigramBytes.withUnsafeBufferPointer { uniBuf in
+                                        gesture.points.withUnsafeBufferPointer { gPtsBuf in
+                                            gesture.shape.withUnsafeBufferPointer { gShpBuf in
+                                                let centresPtr = centresBuf.baseAddress!
+                                                let distPtr = distBuf.baseAddress!
+                                                let invDistPtr = invDistBuf.baseAddress!
+                                                let seqOffPtr = seqOffBuf.baseAddress!
+                                                let seqPtr = seqBuf.baseAddress!
+                                                let lengthsPtr = lengthsBuf.baseAddress!
+                                                let uniPtr = uniBuf.baseAddress!
+                                                let gPtsPtr = gPtsBuf.baseAddress!
+                                                let gShpPtr = gShpBuf.baseAddress!
+                                                let g0 = gPtsPtr[0]
+                                                let gLast = gPtsPtr[n &- 1]
+                                                let sh0 = gShpPtr[0]
+                                                let shLast = gShpPtr[n &- 1]
 
-                                            @inline(__always) func scoreFused(
-                                                seq: UnsafePointer<UInt8>,
-                                                from: Int,
-                                                to: Int,
-                                                length: Double,
-                                                baseCost: Double
-                                            ) -> (cost: Double, shape: Double)? {
-                                                if canPrune, baseCost >= cutoff { return nil }
-                                                let k0 = Int(seq[from])
-                                                let kLast = Int(seq[to &- 1])
-                                                let p0 = centresPtr[k0]
-                                                let pLast = centresPtr[kLast]
-                                                let dx0 = p0.x - g0.x
-                                                let dy0 = p0.y - g0.y
-                                                let dxL = pLast.x - gLast.x
-                                                let dyL = pLast.y - gLast.y
-                                                var locSum =
-                                                    dx0 * dx0 + dy0 * dy0 + dxL * dxL + dyL * dyL
-                                                if canPrune, baseCost + locFactor * locSum >= cutoff
-                                                {
-                                                    return nil
-                                                }
-                                                var sx = p0.x + pLast.x
-                                                var sy = p0.y + pLast.y
-                                                var minX = min(p0.x, pLast.x)
-                                                var maxX = max(p0.x, pLast.x)
-                                                var minY = min(p0.y, pLast.y)
-                                                var maxY = max(p0.y, pLast.y)
-                                                var sumT2 =
-                                                    p0.x * p0.x + p0.y * p0.y + pLast.x * pLast.x
-                                                    + pLast.y * pLast.y
-                                                var dotST =
-                                                    p0.x * sh0.x + p0.y * sh0.y
-                                                    + pLast.x * shLast.x + pLast.y * shLast.y
-
-                                                let step = length * invSamplesMinus1
-                                                let lastSeg = to &- 2
-                                                var seg = from
-                                                var walked = 0.0
-                                                var ka = k0
-                                                var kb = Int(seq[from &+ 1])
-                                                var pairIdx = ka &* keyCount &+ kb
-                                                var span = distPtr[pairIdx]
-                                                var invSpan = invDistPtr[pairIdx]
-                                                var a = p0
-                                                var b = centresPtr[kb]
-                                                var segDx = (b.x - a.x) * invSpan
-                                                var segDy = (b.y - a.y) * invSpan
-
-                                                for i in 1..<(n &- 1) {
-                                                    let target = step * Double(i)
-                                                    while walked + span < target, seg < lastSeg {
-                                                        walked += span
-                                                        seg &+= 1
-                                                        ka = kb
-                                                        kb = Int(seq[seg &+ 1])
-                                                        pairIdx = ka &* keyCount &+ kb
-                                                        span = distPtr[pairIdx]
-                                                        invSpan = invDistPtr[pairIdx]
-                                                        a = b
-                                                        b = centresPtr[kb]
-                                                        segDx = (b.x - a.x) * invSpan
-                                                        segDy = (b.y - a.y) * invSpan
-                                                    }
-                                                    let along =
-                                                        span > 0
-                                                        ? min(span, max(0.0, target - walked)) : 0.0
-                                                    let px = a.x + along * segDx
-                                                    let py = a.y + along * segDy
-                                                    let gp = gPtsPtr[i]
-                                                    let ddx = px - gp.x
-                                                    let ddy = py - gp.y
-                                                    locSum += ddx * ddx + ddy * ddy
-                                                    if canPrune, (i & 3) == 0,
+                                                @inline(__always) func scoreFused(
+                                                    seq: UnsafePointer<UInt8>,
+                                                    from: Int,
+                                                    to: Int,
+                                                    length: Double,
+                                                    baseCost: Double
+                                                ) -> (cost: Double, shape: Double)? {
+                                                    if canPrune, baseCost >= cutoff { return nil }
+                                                    let k0 = Int(seq[from])
+                                                    let kLast = Int(seq[to &- 1])
+                                                    let p0 = centresPtr[k0]
+                                                    let pLast = centresPtr[kLast]
+                                                    let dx0 = p0.x - g0.x
+                                                    let dy0 = p0.y - g0.y
+                                                    let dxL = pLast.x - gLast.x
+                                                    let dyL = pLast.y - gLast.y
+                                                    var locSum =
+                                                        dx0 * dx0 + dy0 * dy0 + dxL * dxL + dyL
+                                                        * dyL
+                                                    if canPrune,
                                                         baseCost + locFactor * locSum >= cutoff
                                                     {
                                                         return nil
                                                     }
-                                                    sx += px
-                                                    sy += py
-                                                    if px < minX { minX = px }
-                                                    if px > maxX { maxX = px }
-                                                    if py < minY { minY = py }
-                                                    if py > maxY { maxY = py }
-                                                    sumT2 += px * px + py * py
-                                                    let sh = gShpPtr[i]
-                                                    dotST += px * sh.x + py * sh.y
-                                                }
-                                                let cx = sx * invN
-                                                let cy = sy * invN
-                                                let side = max(maxX - minX, maxY - minY)
-                                                let scale = side > 1e-6 ? 1.0 / side : 1.0
-                                                let centeredNorm2 = max(
-                                                    0.0,
-                                                    sumT2 - Double(n) * (cx * cx + cy * cy)
-                                                )
-                                                let shape =
-                                                    max(
-                                                        0.0,
-                                                        shapeNorm2 + scale * scale * centeredNorm2
-                                                            - 2.0 * scale * dotST
-                                                    ) * invN
-                                                let total =
-                                                    baseCost + locFactor * locSum
-                                                    + p.shapeWeight * shape
-                                                return (total, shape)
-                                            }
+                                                    var sx = p0.x + pLast.x
+                                                    var sy = p0.y + pLast.y
+                                                    var minX = min(p0.x, pLast.x)
+                                                    var maxX = max(p0.x, pLast.x)
+                                                    var minY = min(p0.y, pLast.y)
+                                                    var maxY = max(p0.y, pLast.y)
+                                                    var sumT2 =
+                                                        p0.x * p0.x + p0.y * p0.y + pLast.x
+                                                        * pLast.x
+                                                        + pLast.y * pLast.y
+                                                    var dotST =
+                                                        p0.x * sh0.x + p0.y * sh0.y
+                                                        + pLast.x * shLast.x + pLast.y * shLast.y
 
-                                            for handle in pool {
-                                                if handle >= 0 {
-                                                    let idx = Int(handle)
-                                                    let from = Int(seqOffPtr[idx])
-                                                    let to = Int(seqOffPtr[idx &+ 1])
-                                                    let baseCost =
-                                                        startCost[Int(seqPtr[from])]
-                                                        + endCost[Int(seqPtr[to &- 1])]
-                                                        + weightedUnigram[Int(uniPtr[idx])]
-                                                    if let result = scoreFused(
-                                                        seq: seqPtr,
-                                                        from: from,
-                                                        to: to,
-                                                        length: lengthsPtr[idx],
-                                                        baseCost: baseCost
-                                                    ) {
-                                                        pushQuick(
-                                                            handle: handle,
-                                                            cost: result.cost,
-                                                            shape: result.shape
-                                                        )
+                                                    let step = length * invSamplesMinus1
+                                                    let lastSeg = to &- 2
+                                                    var seg = from
+                                                    var walked = 0.0
+                                                    var ka = k0
+                                                    var kb = Int(seq[from &+ 1])
+                                                    var pairIdx = ka &* keyCount &+ kb
+                                                    var span = distPtr[pairIdx]
+                                                    var invSpan = invDistPtr[pairIdx]
+                                                    var a = p0
+                                                    var b = centresPtr[kb]
+                                                    var segDx = (b.x - a.x) * invSpan
+                                                    var segDy = (b.y - a.y) * invSpan
+
+                                                    for i in 1..<(n &- 1) {
+                                                        let target = step * Double(i)
+                                                        while walked + span < target, seg < lastSeg
+                                                        {
+                                                            walked += span
+                                                            seg &+= 1
+                                                            ka = kb
+                                                            kb = Int(seq[seg &+ 1])
+                                                            pairIdx = ka &* keyCount &+ kb
+                                                            span = distPtr[pairIdx]
+                                                            invSpan = invDistPtr[pairIdx]
+                                                            a = b
+                                                            b = centresPtr[kb]
+                                                            segDx = (b.x - a.x) * invSpan
+                                                            segDy = (b.y - a.y) * invSpan
+                                                        }
+                                                        let along =
+                                                            span > 0
+                                                            ? min(span, max(0.0, target - walked))
+                                                            : 0.0
+                                                        let px = a.x + along * segDx
+                                                        let py = a.y + along * segDy
+                                                        let gp = gPtsPtr[i]
+                                                        let ddx = px - gp.x
+                                                        let ddy = py - gp.y
+                                                        locSum += ddx * ddx + ddy * ddy
+                                                        if canPrune, (i & 3) == 0,
+                                                            baseCost + locFactor * locSum >= cutoff
+                                                        {
+                                                            return nil
+                                                        }
+                                                        sx += px
+                                                        sy += py
+                                                        if px < minX { minX = px }
+                                                        if px > maxX { maxX = px }
+                                                        if py < minY { minY = py }
+                                                        if py > maxY { maxY = py }
+                                                        sumT2 += px * px + py * py
+                                                        let sh = gShpPtr[i]
+                                                        dotST += px * sh.x + py * sh.y
                                                     }
+                                                    let cx = sx * invN
+                                                    let cy = sy * invN
+                                                    let side = max(maxX - minX, maxY - minY)
+                                                    let scale = side > 1e-6 ? 1.0 / side : 1.0
+                                                    let centeredNorm2 = max(
+                                                        0.0,
+                                                        sumT2 - Double(n) * (cx * cx + cy * cy)
+                                                    )
+                                                    let shape =
+                                                        max(
+                                                            0.0,
+                                                            shapeNorm2 + scale * scale
+                                                                * centeredNorm2
+                                                                - 2.0 * scale * dotST
+                                                        ) * invN
+                                                    let total =
+                                                        baseCost + locFactor * locSum
+                                                        + p.shapeWeight * shape
+                                                    return (total, shape)
                                                 }
-                                                else {
-                                                    let eIdx = Int(-1 - handle)
-                                                    let from = Int(extraOffsets[eIdx])
-                                                    let to = Int(extraOffsets[eIdx + 1])
-                                                    let baseCost =
-                                                        startCost[Int(extraSequence[from])]
-                                                        + endCost[Int(extraSequence[to - 1])]
-                                                        + p.lmWeight
-                                                        * lmCost(
-                                                            Int(extraIDs[eIdx]),
-                                                            after: nil,
-                                                            previousRow: nil
-                                                        )
-                                                    extraSequence.withUnsafeBufferPointer {
-                                                        extraSeqBuf in
+
+                                                for handle in pool {
+                                                    if handle >= 0 {
+                                                        let idx = Int(handle)
+                                                        let from = Int(seqOffPtr[idx])
+                                                        let to = Int(seqOffPtr[idx &+ 1])
+                                                        let baseCost =
+                                                            startCost[Int(seqPtr[from])]
+                                                            + endCost[Int(seqPtr[to &- 1])]
+                                                            + weightedUnigram[Int(uniPtr[idx])]
                                                         if let result = scoreFused(
-                                                            seq: extraSeqBuf.baseAddress!,
+                                                            seq: seqPtr,
                                                             from: from,
                                                             to: to,
-                                                            length: extraLengths[eIdx],
+                                                            length: lengthsPtr[idx],
                                                             baseCost: baseCost
                                                         ) {
                                                             pushQuick(
@@ -1022,6 +1082,36 @@ nonisolated struct SwipeDecoder: Sendable {
                                                                 cost: result.cost,
                                                                 shape: result.shape
                                                             )
+                                                        }
+                                                    }
+                                                    else {
+                                                        let eIdx = Int(-1 - handle)
+                                                        let from = Int(extraOffsets[eIdx])
+                                                        let to = Int(extraOffsets[eIdx + 1])
+                                                        let baseCost =
+                                                            startCost[Int(extraSequence[from])]
+                                                            + endCost[Int(extraSequence[to - 1])]
+                                                            + p.lmWeight
+                                                            * lmCost(
+                                                                Int(extraIDs[eIdx]),
+                                                                after: nil,
+                                                                previousRow: nil
+                                                            )
+                                                        extraSequence.withUnsafeBufferPointer {
+                                                            extraSeqBuf in
+                                                            if let result = scoreFused(
+                                                                seq: extraSeqBuf.baseAddress!,
+                                                                from: from,
+                                                                to: to,
+                                                                length: extraLengths[eIdx],
+                                                                baseCost: baseCost
+                                                            ) {
+                                                                pushQuick(
+                                                                    handle: handle,
+                                                                    cost: result.cost,
+                                                                    shape: result.shape
+                                                                )
+                                                            }
                                                         }
                                                     }
                                                 }
@@ -1034,7 +1124,6 @@ nonisolated struct SwipeDecoder: Sendable {
                     }
                 }
             }
-        }
         }
 
         heap.sort { $0.cost < $1.cost }
@@ -1186,7 +1275,8 @@ nonisolated struct SwipeDecoder: Sendable {
     ) -> Double {
         @inline(__always) func modelCost(_ word: Int) -> Double {
             let backoff = 0.92 + self.model.unigramCost(word)
-            guard let previousRow, let bigram = self.model.bigramCost(inRow: previousRow, word: word)
+            guard let previousRow,
+                let bigram = self.model.bigramCost(inRow: previousRow, word: word)
             else {
                 return backoff
             }
@@ -1247,10 +1337,16 @@ nonisolated struct SwipeDecoder: Sendable {
         }
     }
 
-    private static let defaultWeightedUnigram: [Double] = (0..<256).map { 0.92 + Double($0) * 0.125 }
-    private static let defaultWeightedUnigramF: [Float] = (0..<256).map { Float(0.92 + Double($0) * 0.125) }
+    private static let defaultWeightedUnigram: [Double] = (0..<256).map {
+        0.92 + Double($0) * 0.125
+    }
+    private static let defaultWeightedUnigramF: [Float] = (0..<256).map {
+        Float(0.92 + Double($0) * 0.125)
+    }
     private static let invCountLUT: [Double] = (0..<65).map { $0 > 0 ? 1.0 / Double($0) : 0.0 }
-    private static let invCountLUTF: [Float] = (0..<65).map { $0 > 0 ? Float(1.0 / Double($0)) : 0.0 }
+    private static let invCountLUTF: [Float] = (0..<65).map {
+        $0 > 0 ? Float(1.0 / Double($0)) : 0.0
+    }
 
     /// 32-point pre-resampled word template stored in 4×`SIMD8<Float>` vectors plus precomputed
     /// shape statistics for single-pass NEON scoring.
@@ -1445,44 +1541,84 @@ nonisolated struct SwipeDecoder: Sendable {
                                         out.append(
                                             Template32(
                                                 tx0: SIMD8<Float>(
-                                                    Float(xs[0]), Float(xs[1]), Float(xs[2]),
-                                                    Float(xs[3]), Float(xs[4]), Float(xs[5]),
-                                                    Float(xs[6]), Float(xs[7])
+                                                    Float(xs[0]),
+                                                    Float(xs[1]),
+                                                    Float(xs[2]),
+                                                    Float(xs[3]),
+                                                    Float(xs[4]),
+                                                    Float(xs[5]),
+                                                    Float(xs[6]),
+                                                    Float(xs[7])
                                                 ),
                                                 tx1: SIMD8<Float>(
-                                                    Float(xs[8]), Float(xs[9]), Float(xs[10]),
-                                                    Float(xs[11]), Float(xs[12]), Float(xs[13]),
-                                                    Float(xs[14]), Float(xs[15])
+                                                    Float(xs[8]),
+                                                    Float(xs[9]),
+                                                    Float(xs[10]),
+                                                    Float(xs[11]),
+                                                    Float(xs[12]),
+                                                    Float(xs[13]),
+                                                    Float(xs[14]),
+                                                    Float(xs[15])
                                                 ),
                                                 tx2: SIMD8<Float>(
-                                                    Float(xs[16]), Float(xs[17]), Float(xs[18]),
-                                                    Float(xs[19]), Float(xs[20]), Float(xs[21]),
-                                                    Float(xs[22]), Float(xs[23])
+                                                    Float(xs[16]),
+                                                    Float(xs[17]),
+                                                    Float(xs[18]),
+                                                    Float(xs[19]),
+                                                    Float(xs[20]),
+                                                    Float(xs[21]),
+                                                    Float(xs[22]),
+                                                    Float(xs[23])
                                                 ),
                                                 tx3: SIMD8<Float>(
-                                                    Float(xs[24]), Float(xs[25]), Float(xs[26]),
-                                                    Float(xs[27]), Float(xs[28]), Float(xs[29]),
-                                                    Float(xs[30]), Float(xs[31])
+                                                    Float(xs[24]),
+                                                    Float(xs[25]),
+                                                    Float(xs[26]),
+                                                    Float(xs[27]),
+                                                    Float(xs[28]),
+                                                    Float(xs[29]),
+                                                    Float(xs[30]),
+                                                    Float(xs[31])
                                                 ),
                                                 ty0: SIMD8<Float>(
-                                                    Float(ys[0]), Float(ys[1]), Float(ys[2]),
-                                                    Float(ys[3]), Float(ys[4]), Float(ys[5]),
-                                                    Float(ys[6]), Float(ys[7])
+                                                    Float(ys[0]),
+                                                    Float(ys[1]),
+                                                    Float(ys[2]),
+                                                    Float(ys[3]),
+                                                    Float(ys[4]),
+                                                    Float(ys[5]),
+                                                    Float(ys[6]),
+                                                    Float(ys[7])
                                                 ),
                                                 ty1: SIMD8<Float>(
-                                                    Float(ys[8]), Float(ys[9]), Float(ys[10]),
-                                                    Float(ys[11]), Float(ys[12]), Float(ys[13]),
-                                                    Float(ys[14]), Float(ys[15])
+                                                    Float(ys[8]),
+                                                    Float(ys[9]),
+                                                    Float(ys[10]),
+                                                    Float(ys[11]),
+                                                    Float(ys[12]),
+                                                    Float(ys[13]),
+                                                    Float(ys[14]),
+                                                    Float(ys[15])
                                                 ),
                                                 ty2: SIMD8<Float>(
-                                                    Float(ys[16]), Float(ys[17]), Float(ys[18]),
-                                                    Float(ys[19]), Float(ys[20]), Float(ys[21]),
-                                                    Float(ys[22]), Float(ys[23])
+                                                    Float(ys[16]),
+                                                    Float(ys[17]),
+                                                    Float(ys[18]),
+                                                    Float(ys[19]),
+                                                    Float(ys[20]),
+                                                    Float(ys[21]),
+                                                    Float(ys[22]),
+                                                    Float(ys[23])
                                                 ),
                                                 ty3: SIMD8<Float>(
-                                                    Float(ys[24]), Float(ys[25]), Float(ys[26]),
-                                                    Float(ys[27]), Float(ys[28]), Float(ys[29]),
-                                                    Float(ys[30]), Float(ys[31])
+                                                    Float(ys[24]),
+                                                    Float(ys[25]),
+                                                    Float(ys[26]),
+                                                    Float(ys[27]),
+                                                    Float(ys[28]),
+                                                    Float(ys[29]),
+                                                    Float(ys[30]),
+                                                    Float(ys[31])
                                                 ),
                                                 cx: Float(cx),
                                                 cy: Float(cy),
@@ -2012,7 +2148,9 @@ nonisolated struct SwipeDecoder: Sendable {
             let invSpan = span > 0 ? 1.0 / span : 0.0
             for k in activeKeys {
                 let c = centres[k]
-                let t = span > 0 ? min(1.0, max(0.0, ((c.x - a.x) * dx + (c.y - a.y) * dy) * invSpan)) : 0.0
+                let t =
+                    span > 0
+                    ? min(1.0, max(0.0, ((c.x - a.x) * dx + (c.y - a.y) * dy) * invSpan)) : 0.0
                 let px = a.x + t * dx - c.x
                 let py = a.y + t * dy - c.y
                 let d2 = px * px + py * py

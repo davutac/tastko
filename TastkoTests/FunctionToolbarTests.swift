@@ -29,6 +29,127 @@ struct FunctionToolbarTests {
         #expect(!action.isRepeatable)
     }
 
+    // MARK: - Hardware Function Map
+    @Test func modernAndPartialKeyboardMapsRespectTheStandardFKeyPreference() throws {
+        let map = try #require(
+            FunctionKeyMap(
+                usageMap: """
+                    0x0007003a,0xff010021,0x0007003b,0xff010020,0x0007003c,0xff010010,
+                    0x0007003d,0x000c0221,0x0007003e,0x000c00cf,0x0007003f,0x0001009b,
+                    0x00070040,0x000c00b4,0x00070041,0x000c00cd,0x00070042,0x000c00b3,
+                    0x00070043,0x000c00e2,0x00070044,0x000c00ea,0x00070045,0x000c00e9
+                    """
+            )
+        )
+        for standard in [true, false] {
+            let controls = FunctionToolbarItem.items(
+                functionIsActive: standard,
+                standardKeys: standard,
+                map: map
+            )
+            let numbers = FunctionToolbarItem.items(
+                functionIsActive: !standard,
+                standardKeys: standard,
+                map: map
+            )
+            #expect(
+                controls.map(\.action) == [
+                    .key(.escape), .system(.brightnessDown), .system(.brightnessUp),
+                    .system(.missionControl), .system(.spotlight), .system(.dictation),
+                    .system(.doNotDisturb), .system(.previousTrack), .system(.playPause),
+                    .system(.nextTrack), .system(.mute), .system(.volumeDown), .system(.volumeUp),
+                ]
+            )
+            #expect(
+                numbers.dropFirst().map(\.action)
+                    == FunctionToolbarItem.functionKeys.map { .key($0) }
+            )
+            #expect(controls.map(\.button.id) == numbers.map(\.button.id))
+        }
+        let partial = try #require(
+            FunctionKeyMap(
+                usageMap: "0x0007003a,0x000c00e2,bad,0x000c00ea,0x0007003c,0xfefefefe,0x0007003d"
+            )
+        )
+        let items = FunctionToolbarItem.items(functionIsActive: false, map: partial)
+        #expect(items[1].action == .system(.mute))
+        #expect(items[2].action == .key(.f2))
+        #expect(items[3].action == .key(.f3))
+        #expect(FunctionKeyMap(usageMap: "bad,0x000c00e2") == nil)
+    }
+
+    // MARK: - Pointer Delivery
+    @Test func toolbarHitTargetsDeliverPairedFKeysThroughTheSharedController() throws {
+        let poster = FakeKeyboardEventPoster()
+        let controls = FakeSystemControlPerformer()
+        let service = KeyboardService(
+            targetResolver: FakeKeyboardTargetResolver(),
+            eventPoster: poster,
+            systemControlPerformer: controls
+        )
+        let input = KeyInputController(
+            keyboard: service,
+            sounds: SoundService(soundPlayer: FakeSystemSoundPlayer(soundID: 1)),
+            pointerOptions: { KeyPointerOptions(enterOnRelease: false, rightClick: nil) }
+        )
+        let suite = "Tastko.FunctionToolbarTests.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defaults.set(true, forKey: "com.apple.keyboard.fnState")
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let window = NSWindow(
+            contentRect: CGRect(x: 0, y: 0, width: 820, height: 54),
+            styleMask: [.borderless],
+            backing: .buffered,
+            defer: false
+        )
+        window.isReleasedWhenClosed = false
+        let host = NSHostingView(
+            rootView: FunctionToolbarView(scale: 1)
+                .defaultAppStorage(defaults)
+                .environment(\.keyboardService, service)
+                .environment(\.keyInputController, input)
+        )
+        window.contentView = host
+        window.orderFront(nil)
+        defer { window.close() }
+        host.layoutSubtreeIfNeeded()
+
+        for (index, key) in FunctionToolbarItem.functionKeys.enumerated() {
+            let slot = (CGFloat(index) + 1.5) / 13
+            let center = CGPoint(x: host.bounds.width * slot, y: host.bounds.midY)
+            let target = try #require(host.hitTest(center) as? KeyMouseEventNSView)
+            let point = host.convert(center, to: nil)
+            let count = poster.events.count
+            for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+                let event = try #require(
+                    NSEvent.mouseEvent(
+                        with: type,
+                        location: point,
+                        modifierFlags: [],
+                        timestamp: 0,
+                        windowNumber: window.windowNumber,
+                        context: nil,
+                        eventNumber: 0,
+                        clickCount: 1,
+                        pressure: 1
+                    )
+                )
+                if type == .leftMouseDown {
+                    target.mouseDown(with: event)
+                    #expect(poster.events.count == count + 1)
+                    #expect(poster.events.last == .key(key, [], true))
+                }
+                else {
+                    target.mouseUp(with: event)
+                    #expect(poster.events.count == count + 2)
+                    #expect(poster.events.last == .key(key, [], false))
+                }
+                host.layoutSubtreeIfNeeded()
+            }
+        }
+        #expect(controls.controls.isEmpty)
+    }
+
     // MARK: - System Events
     @Test(arguments: SystemControl.allCases.filter { $0.keyType != nil })
     func systemKeysUsePairedAuxiliaryEvents(_ control: SystemControl) throws {
@@ -46,22 +167,80 @@ struct FunctionToolbarTests {
     }
 
     // MARK: - Brightness Delivery
-    @Test(arguments: [SystemControl.brightnessDown, .brightnessUp])
-    func brightnessButtonsAdjustTheDisplayDirectly(_ control: SystemControl) async throws {
+    @Test func fineBrightnessAndVolumeRepeatsCarryTheirModifierFlags() throws {
+        let flags: KeyModifiers = [.shift, .option]
         var adjustments: [Float] = []
         let performer = MacOSSystemControlPerformer(adjustBrightness: { adjustments.append($0) })
-        try await performer.perform(control)
+        for phase in [SystemControlPhase.down, .autoRepeat, .up] {
+            try performer.send(.brightnessDown, phase: phase, modifiers: flags)
+        }
+        #expect(adjustments == [-1.0 / 64, -1.0 / 64])
+        let event = try MacOSSystemControlPerformer.event(
+            for: .volumeDown,
+            keyDown: true,
+            modifiers: flags,
+            isRepeat: true
+        )
+        #expect(event.modifierFlags.contains([.shift, .option]))
+        #expect(event.data1 & 0xFF == 1)
+    }
+
+    // MARK: - Control Lifecycle
+    @Test(arguments: SystemControl.allCases)
+    func systemControlsKeepTheirPressUntilTheMatchingRelease(_ control: SystemControl) throws {
+        let performer = FakeSystemControlPerformer()
+        let keyboard = KeyboardService(
+            targetResolver: FakeKeyboardTargetResolver(),
+            eventPoster: FakeKeyboardEventPoster(),
+            systemControlPerformer: performer
+        )
+        try keyboard.toggleLatch(.rightShift)
+        let press = try keyboard.beginSystemControl(control)
+        #expect(performer.phases == [.down])
+        #expect(keyboard.latchedModifiers.isEmpty)
+        try keyboard.repeatPress(press)
+        keyboard.cancelPresses()
+        try keyboard.endPress(press)
+        let expected: [SystemControlPhase] =
+            control.isRepeatable ? [.down, .autoRepeat, .up] : [.down, .up]
+        #expect(performer.phases == expected)
+        #expect(performer.flags.allSatisfy { $0 == .shift })
+    }
+
+    // MARK: - Control Recovery
+    @Test func failedControlReleaseIsRetriedOnCleanup() throws {
+        let performer = FakeSystemControlPerformer()
+        let keyboard = KeyboardService(
+            targetResolver: FakeKeyboardTargetResolver(),
+            eventPoster: FakeKeyboardEventPoster(),
+            systemControlPerformer: performer
+        )
+        let press = try keyboard.beginSystemControl(.playPause)
+        performer.shouldFail = true
+        #expect(throws: KeyboardServiceError.self) { try keyboard.endPress(press) }
+        performer.shouldFail = false
+        keyboard.releaseAll()
+        #expect(performer.phases == [.down, .up])
+    }
+
+    // MARK: - Display Brightness
+    @Test(arguments: [SystemControl.brightnessDown, .brightnessUp])
+    func brightnessButtonsAdjustTheDisplayDirectly(_ control: SystemControl) throws {
+        var adjustments: [Float] = []
+        let performer = MacOSSystemControlPerformer(adjustBrightness: { adjustments.append($0) })
+        try performer.send(control, phase: .down, modifiers: [])
+        try performer.send(control, phase: .up, modifiers: [])
         #expect(control.keyType == nil)
         #expect(adjustments == [control == .brightnessDown ? -0.0625 : 0.0625])
     }
 
-    @Test func brightnessFailureIsPropagated() async {
+    @Test func brightnessFailureIsPropagated() {
         enum Failure: Error { case unavailable }
         let performer = MacOSSystemControlPerformer(adjustBrightness: { _ in
             throw Failure.unavailable
         })
-        await #expect(throws: Failure.unavailable) {
-            try await performer.perform(.brightnessUp)
+        #expect(throws: Failure.unavailable) {
+            try performer.send(.brightnessUp, phase: .down, modifiers: [])
         }
     }
 

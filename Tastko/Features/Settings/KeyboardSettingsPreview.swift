@@ -9,22 +9,23 @@ struct KeyboardSettingsPreview: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 0) {
-                SampleKey("esc", width: 1.5)
+                SampleKey("esc", width: 1.5, role: .control)
                 ForEach(["Q", "W", "E", "R", "T", "Y"], id: \.self) { SampleKey($0) }
-                SampleKey("delete", width: 1.5)
+                SampleKey("⌫", width: 1.5, role: .control)
             }
             HStack(spacing: 0) {
-                SampleKey("⇧", width: 2, isActive: true)
+                SampleKey("⇧", width: 2, role: .control, isActive: true)
                 ForEach(["A", "S", "D", "F"], id: \.self) { SampleKey($0) }
                 SampleKey("´", isDeadKey: true)
-                SampleKey("return", width: 2)
+                SampleKey("↩", width: 2, role: .returnKey)
             }
             HStack(spacing: 0) {
-                SampleKey("fn", width: 1.5)
+                SampleKey("fn", width: 1.5, role: .control)
                 SampleKey("space", width: 6)
-                SampleKey("⌘", width: 1.5)
+                SampleKey("⌘", width: 1.5, role: .control)
             }
         }
+        .modifier(KeycapGroup())
         .padding(14)
         .frame(maxWidth: .infinity)
         .background(palette.chassis, in: .rect(cornerRadius: 12, style: .continuous))
@@ -68,8 +69,9 @@ struct SwatchKeys: View {
     var body: some View {
         HStack(spacing: 0) {
             SampleKey("A", unit: unit, fontSize: fontSize)
-            SampleKey("⇧", unit: unit, fontSize: fontSize, isActive: true)
+            SampleKey("⇧", unit: unit, fontSize: fontSize, role: .control, isActive: true)
         }
+        .modifier(KeycapGroup())
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(palette.chassis)
     }
@@ -82,18 +84,20 @@ struct SampleKey: View {
     let width: CGFloat
     let unit: CGFloat
     let fontSize: CGFloat
+    let role: KeycapRole
     let isActive: Bool
     let isDeadKey: Bool
-    @Environment(\.keyboardPalette) private var palette
     @Environment(\.keycapCorners) private var corners
     @GestureState private var isPressed = false
     @State private var isHovered = false
 
+    // MARK: - Initialization
     init(
         _ title: String,
         width: CGFloat = 1,
         unit: CGFloat = 46,
         fontSize: CGFloat = 16,
+        role: KeycapRole = .typing,
         isActive: Bool = false,
         isDeadKey: Bool = false
     ) {
@@ -101,27 +105,29 @@ struct SampleKey: View {
         self.width = width
         self.unit = unit
         self.fontSize = fontSize
+        self.role = role
         self.isActive = isActive
         self.isDeadKey = isDeadKey
     }
 
     // MARK: - Body
     var body: some View {
+        let scale = unit / 40
         KeycapSurface(
-            shape: KeycapShape(cornerRadius: corners.radius),
+            shape: KeycapShape(cornerRadius: corners.radius * scale),
+            role: role,
+            scale: scale,
             isPressed: isPressed,
             isHovered: isHovered,
             isActive: isActive,
             isDeadKey: isDeadKey
         ) {
             Text(title)
-                .font(.system(size: fontSize))
-                .foregroundStyle(palette.label)
-                .keycapLabelInset(isPressed: isPressed)
+                .font(KeyboardDesign.Typography.key(size: fontSize, height: unit))
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-        .padding(KeyboardDesign.Metrics.keyInset)
-        .scaleEffect(isPressed ? 0.97 : 1)
+        .padding(KeyboardDesign.Metrics.keyInset * scale)
+        .scaleEffect(isPressed ? 0.98 : 1)
         .offset(y: isPressed ? 1 : 0)
         .frame(width: unit * width, height: unit)
         .contentShape(.rect)

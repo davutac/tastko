@@ -28,13 +28,22 @@ enum ModifierAwareKeyResolver {
             .leftClick,
             secondaryAction: shiftedAction ?? base.rightClickAction
         )
+
+        // MARK: - Printable Legends
+        // Fn changes navigation codes but leaves the underlying character layout intact.
+        func label(for stroke: KeyStroke) -> KeyboardKeyLabel? {
+            translator.label(
+                for: KeyStroke(stroke.key, modifiers: stroke.modifiers.subtracting(.function))
+            )
+        }
+
         if let shiftedAction, case .keyStroke(let primaryStroke) = primaryAction,
-            let primaryLabel = translator.label(for: primaryStroke)
+            let primaryLabel = label(for: primaryStroke)
         {
             let secondaryAction = action(.rightClick, secondaryAction: shiftedAction)
             let secondaryTitle: String?
             if case .keyStroke(let stroke) = secondaryAction,
-                let label = translator.label(for: stroke),
+                let label = label(for: stroke),
                 label.title != primaryLabel.title,
                 primaryStroke.modifiers.contains(.option)
                     || label.title.lowercased() != primaryLabel.title.lowercased()
@@ -53,8 +62,18 @@ enum ModifierAwareKeyResolver {
             )
         }
 
+        let title: String
+        if case .keyStroke(let original) = base.leftClickAction,
+            case .keyStroke(let resolved) = primaryAction,
+            original.key != resolved.key, resolved.key == original.key.functionVariant
+        {
+            title = resolved.key.panelEditorDisplayTitle
+        }
+        else {
+            title = base.title
+        }
         return ResolvedKey(
-            title: base.title,
+            title: title,
             secondaryTitle: base.secondaryTitle,
             leftClickAction: primaryAction,
             rightClickAction: action(.rightClick, secondaryAction: base.rightClickAction),

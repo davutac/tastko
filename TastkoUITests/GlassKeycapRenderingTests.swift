@@ -6,16 +6,10 @@ final class GlassKeycapRenderingTests: XCTestCase {
     // MARK: - Nonactivating Keyboard
     @MainActor
     func testGlassKeepsLettersSymbolsAndProfileColors() throws {
-        let home = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
-        try installProfile(in: home)
-        defer { try? FileManager.default.removeItem(at: home) }
-
-        let app = XCUIApplication()
-        app.launchEnvironment["CFFIXED_USER_HOME"] = home.path
+        let app = try keyboardApplication(installProfile: installProfile)
         app.launchArguments += [
             "-keycapStyle", "glass", "-keyboardAppearance", "dark",
-            "-keyboardTheme", "graphite", "-pointerAutoHideEnabled", "NO",
-            "-experimentalLockScreenDisplay", "NO",
+            "-keyboardTheme", "graphite",
         ]
         app.launch()
         defer { app.terminate() }

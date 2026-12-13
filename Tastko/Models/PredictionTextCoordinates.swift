@@ -143,7 +143,8 @@ nonisolated enum PredictionTextCoordinates {
         _ targetRangeOffset: Int,
         in text: String
     ) -> AccessibilityTextRange? {
-        if let mapped = text.utf8.withContiguousStorageIfAvailable({ buf -> AccessibilityTextRange? in
+        if let mapped = text.utf8.withContiguousStorageIfAvailable({
+            buf -> AccessibilityTextRange? in
             let count = buf.count
             var i = 0
             var rangeOffset = 0

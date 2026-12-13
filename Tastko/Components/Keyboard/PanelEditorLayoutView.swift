@@ -5,7 +5,6 @@ struct PanelEditorLayoutView: View {
     @Environment(\.keyboardLanguageService) private var keyboardLanguageService
     @Environment(\.keyboardService) private var keyboardService
     @Environment(\.swipeTypingController) private var swipeTyping
-    @Environment(\.keycapStyle) private var keycapStyle
 
     let panel: PanelEditorPanel
     /// Whether a letter press may become a swipe. The login window keyboard turns it off.
@@ -48,9 +47,8 @@ struct PanelEditorLayoutView: View {
     }
 
     // MARK: - Key Grid
-    @ViewBuilder
     private func keyGrid(bounds: CGRect, scale: CGFloat) -> some View {
-        let buttons = ZStack(alignment: .topLeading) {
+        ZStack(alignment: .topLeading) {
             ForEach(panel.visibleButtons) { button in
                 PanelEditorButtonView(button: button, scale: scale)
                     .frame(
@@ -63,13 +61,7 @@ struct PanelEditorLayoutView: View {
                     )
             }
         }
-        if keycapStyle == .glass {
-            // Lets Glass-style keys share one backdrop pass instead of sampling it per key.
-            GlassEffectContainer(spacing: 0) { buttons }
-        }
-        else {
-            buttons
-        }
+        .modifier(KeycapGroup())
     }
 
     // MARK: - Metrics

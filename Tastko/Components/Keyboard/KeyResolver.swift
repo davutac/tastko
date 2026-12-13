@@ -34,6 +34,18 @@ enum KeyResolver {
     static func resolve(_ button: PanelEditorButton, in context: KeyResolutionContext)
         -> ResolvedKey
     {
+        // A recorded shortcut already specifies its modifiers and label. In particular,
+        // selecting Shift shouldn't turn an imported Undo command into Redo.
+        if case .keyStroke(let stroke) = button.primaryAction,
+            !stroke.modifiers.intersection([.command, .control, .option, .shift, .function]).isEmpty
+        {
+            return ResolvedKey(
+                title: button.title,
+                secondaryTitle: button.secondaryTitle,
+                leftClickAction: .keyStroke(stroke.applyingFunctionLayer),
+                rightClickAction: button.secondaryAction
+            )
+        }
         let base = LanguageAwareKeyResolver.presentation(
             title: button.title,
             secondaryTitle: button.secondaryTitle ?? "",

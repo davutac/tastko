@@ -36,7 +36,7 @@ struct PanelEditorLayoutViewTests {
 
         let key = try service.beginPress(KeyStroke(.a))
         try service.toggleLatch(.leftShift)
-        try service.toggleFunction()
+        try service.toggleLock(.function)
         let session = service.inputSession
 
         if removesLayout {

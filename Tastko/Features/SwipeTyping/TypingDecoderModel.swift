@@ -149,7 +149,10 @@ nonisolated final class TypingDecoderModel: @unchecked Sendable {
     @inline(__always) func withCodes<R>(_ i: Int, _ body: (UnsafeRawBufferPointer) -> R) -> R {
         let s = Int(offsetsPtr[i])
         return body(
-            UnsafeRawBufferPointer(start: blobPtr.advanced(by: s), count: Int(offsetsPtr[i &+ 1]) &- s)
+            UnsafeRawBufferPointer(
+                start: blobPtr.advanced(by: s),
+                count: Int(offsetsPtr[i &+ 1]) &- s
+            )
         )
     }
 
@@ -239,7 +242,10 @@ nonisolated final class TypingDecoderModel: @unchecked Sendable {
         guard utf8Count > 0 else { return nil }
         if utf8Count <= 64 {
             var isAllASCII = true
-            let asciiResult: Int? = withUnsafeTemporaryAllocation(of: UInt8.self, capacity: utf8Count) {
+            let asciiResult: Int? = withUnsafeTemporaryAllocation(
+                of: UInt8.self,
+                capacity: utf8Count
+            ) {
                 buf in
                 var i = 0
                 for b in word.utf8 {

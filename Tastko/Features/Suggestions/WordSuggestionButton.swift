@@ -5,10 +5,7 @@ struct WordSuggestionButton: View {
     let word: String
     let index: Int
     let service: TextPredictionService
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.soundService) private var soundService
-    @Environment(\.keyboardPalette) private var palette
-    @Environment(\.keycapCorners) private var corners
 
     @State private var pressedButton: KeyMouseButton?
     @State private var isPressActive = false
@@ -16,25 +13,13 @@ struct WordSuggestionButton: View {
 
     // MARK: - Body
     var body: some View {
-        KeycapSurface(
-            shape: KeycapShape(cornerRadius: corners.radius),
+        WordSuggestionKeycap(
+            word: word,
+            typedPrefix: service.typedPrefix,
             isPressed: pressedButton == .left,
             isHovered: isHovered
-        ) {
-            suggestionLabel
-                .contentTransition(reduceMotion ? .identity : .opacity)
-                .font(KeyboardDesign.Typography.suggestion)
-                .foregroundStyle(palette.label)
-                .lineLimit(1)
-                .keycapLabelInset(isPressed: pressedButton == .left)
-                .padding(.horizontal, KeyboardDesign.Metrics.suggestionInset)
-                .frame(height: KeyboardDesign.Metrics.suggestionHeight)
-        }
-        .scaleEffect(pressedButton == .left ? 0.97 : 1)
-        .animation(
-            reduceMotion ? nil : .smooth(duration: 0.32),
-            value: service.typedPrefix
         )
+        .scaleEffect(pressedButton == .left ? 0.97 : 1)
         .animation(nil, value: pressedButton)
         .overlay {
             KeyMouseEventView(
@@ -57,25 +42,6 @@ struct WordSuggestionButton: View {
         .onDisappear(perform: cancelPress)
     }
 
-    // MARK: - Completion Highlight
-    private var suggestionLabel: Text {
-        guard !service.typedPrefix.isEmpty else {
-            return Text(word).font(KeyboardDesign.Typography.suggestionCompletion)
-        }
-        guard
-            let prefixRange = word.range(
-                of: service.typedPrefix,
-                options: [.anchored, .caseInsensitive]
-            )
-        else { return Text(word) }
-        let prefix = Text(String(word[..<prefixRange.upperBound]))
-            .font(KeyboardDesign.Typography.suggestionPrefix)
-            .foregroundStyle(palette.secondaryLabel)
-        let completion = Text(String(word[prefixRange.upperBound...]))
-            .font(KeyboardDesign.Typography.suggestionCompletion)
-        return Text("\(prefix)\(completion)")
-    }
-
     // MARK: - Press Lifecycle
     private func beginPress(_ button: KeyMouseButton) {
         guard button == .left, !isPressActive else { return }
@@ -93,5 +59,60 @@ struct WordSuggestionButton: View {
     // MARK: - Cancellation
     private func cancelPress() {
         isPressActive = false
+    }
+}
+
+// MARK: - WordSuggestionKeycap
+struct WordSuggestionKeycap: View {
+    let word: String
+    let typedPrefix: String
+    var isPressed = false
+    var isHovered = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.keyboardPalette) private var palette
+    @Environment(\.keycapCorners) private var corners
+    @Environment(\.controlSize) private var controlSize
+
+    // MARK: - Body
+    var body: some View {
+        KeycapSurface(
+            shape: KeycapShape(cornerRadius: corners.radius),
+            isPressed: isPressed,
+            isHovered: isHovered
+        ) {
+            suggestionLabel
+                .contentTransition(reduceMotion ? .identity : .opacity)
+                .font(KeyboardDesign.Typography.suggestion)
+                .lineLimit(1)
+                .minimumScaleFactor(0.85)
+                .animation(
+                    reduceMotion ? nil : .easeOut(duration: 0.14),
+                    value: typedPrefix
+                )
+                .padding(
+                    .horizontal,
+                    controlSize == .small ? 8 : KeyboardDesign.Metrics.suggestionInset
+                )
+                .frame(height: KeyboardDesign.Metrics.suggestionHeight)
+        }
+    }
+
+    // MARK: - Completion Highlight
+    private var suggestionLabel: Text {
+        guard !typedPrefix.isEmpty else {
+            return Text(word).font(KeyboardDesign.Typography.suggestionCompletion)
+        }
+        guard
+            let prefixRange = word.range(
+                of: typedPrefix,
+                options: [.anchored, .caseInsensitive]
+            )
+        else { return Text(word) }
+        let prefix = Text(String(word[..<prefixRange.upperBound]))
+            .font(KeyboardDesign.Typography.suggestionPrefix)
+            .foregroundStyle(palette.secondaryLabel)
+        let completion = Text(String(word[prefixRange.upperBound...]))
+            .font(KeyboardDesign.Typography.suggestionCompletion)
+        return Text("\(prefix)\(completion)")
     }
 }

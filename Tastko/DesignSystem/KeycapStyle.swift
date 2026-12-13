@@ -31,11 +31,6 @@ nonisolated enum KeycapStyle: String, CaseIterable, Identifiable, Defaults.Seria
         case .bold: "Bold"
         }
     }
-
-    /// Space at the bottom of the key taken by the skirt, which labels stay clear of.
-    var labelBottomInset: CGFloat {
-        self == .mechanical ? KeyboardDesign.Metrics.keySkirtHeight : 0
-    }
 }
 
 // MARK: - KeycapCorners
@@ -60,7 +55,7 @@ nonisolated enum KeycapCorners: String, CaseIterable, Identifiable, Defaults.Ser
     var radius: CGFloat {
         switch self {
         case .square: 3
-        case .standard: 6
+        case .standard: 8
         case .round: 11
         case .pill: 999
         }

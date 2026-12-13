@@ -10,8 +10,8 @@ struct AccessibilityStatusButton: View {
         Button("Accessibility Status", systemImage: "accessibility") {
             requestOrRefreshAuthorization()
         }
-        .buttonStyle(.plain)
         .accessibilityLabel(accessibilityLabel)
+        .accessibilityIdentifier("accessibility-status")
         .labelStyle(.iconOnly)
         .foregroundStyle(statusColor)
         .help(helpText)

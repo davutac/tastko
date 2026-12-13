@@ -22,8 +22,13 @@ final class FloatingWindowController {
     private init() {}
 
     private(set) var presentationState: FloatingWindowPresentationState = .expanded
+    // App-specific panels temporarily override the layout chosen in the titlebar.
+    private(set) var selectedPanelID = Defaults[.selectedPanelEditorPanelID]
+    @ObservationIgnored private var panelHistory: [String] = []
     private(set) var isHiddenForInactivity = false
     private(set) var isFunctionToolbarVisible = Defaults[.functionToolbarVisible]
+    /// An imported toolbar action changes presentation only, never prediction consent.
+    private(set) var showsWordSuggestions = true
     private(set) var functionToolbarProgress: CGFloat = Defaults[.functionToolbarVisible] ? 1 : 0
     @ObservationIgnored private var toolbarAnchor: CGPoint?
     @ObservationIgnored private var lastToolbarOrigin: CGPoint?
@@ -277,6 +282,50 @@ final class FloatingWindowController {
         }
     }
 
+    // MARK: - Manual Layout Selection
+    func selectPanel(_ panel: PanelEditorPanel) {
+        panelHistory.removeAll()
+        KeyboardService.shared.releaseAll()
+        Defaults[.selectedPanelEditorPanelID] = panel.id
+        selectedPanelID = panel.id
+        updateSettings()
+    }
+
+    // MARK: - Panel Editor Navigation
+    func perform(_ command: PanelCommand) {
+        guard !isScreenLocked else { return }
+        let store = PanelEditorProfileStore.shared
+        let current = store.selectedPanel(for: selectedPanelID)
+        let destination: PanelEditorPanel?
+        switch command {
+        case .functionToolbar(let visible):
+            if visible != isFunctionToolbarVisible { toggleFunctionToolbar() }
+            return
+        case .suggestions(let change):
+            showsWordSuggestions = change.applied(to: showsWordSuggestions)
+            return
+        case .openEditor:
+            KeyboardService.shared.releaseAll()
+            PanelEditorLauncher.open()
+            return
+        case .open(let rawID):
+            destination = store.destination(for: rawID, from: current)
+            if let destination, destination.id != current.id {
+                if let index = panelHistory.firstIndex(of: current.id) {
+                    panelHistory.removeSubrange(index...)
+                }
+                panelHistory.append(current.id)
+            }
+        case .back:
+            guard let id = panelHistory.popLast() else { return }
+            destination = store.panel(withID: id)
+        }
+        guard let destination, destination.id != current.id else { return }
+        KeyboardService.shared.cancelPresses()
+        selectedPanelID = destination.id
+        updateSettings()
+    }
+
     // MARK: - Active Application
     func applicationDidActivate(_ application: NSRunningApplication) {
         guard !isScreenLocked else { return }
@@ -284,21 +333,18 @@ final class FloatingWindowController {
             return
         }
 
+        // A held or sticky key must never continue repeating into a newly active app.
+        KeyboardService.shared.cancelPresses()
+        panelHistory.removeAll()
         let panel = PanelEditorProfileStore.preferredPanel(
             in: PanelEditorProfileStore.shared.profiles,
             forApplicationBundleIdentifier: application.bundleIdentifier,
             currentPanelIdentifier: Defaults[.selectedPanelEditorPanelID]
         )
 
-        guard
-            let panel,
-            panel.id != Defaults[.selectedPanelEditorPanelID]
-        else {
-            return
-        }
+        guard let panel, panel.id != selectedPanelID else { return }
 
-        KeyboardService.shared.cancelPresses()
-        Defaults[.selectedPanelEditorPanelID] = panel.id
+        selectedPanelID = panel.id
         updateSettings()
     }
 
@@ -321,7 +367,8 @@ final class FloatingWindowController {
             size: FloatingWindowDefaults.size,
             origin: FloatingWindowDefaults.origin,
             minimumScale: FloatingWindowDefaults.minimumKeyboardScale,
-            panelSize: selectedPanel?.layoutBounds.size,
+            panelSize: PanelEditorProfileStore.shared.selectedPanel(for: selectedPanelID)
+                .layoutBounds.size,
             functionToolbarProgress: functionToolbarProgress ?? self.functionToolbarProgress
         )
         configuration.sizeDidChange = { size in
@@ -331,12 +378,6 @@ final class FloatingWindowController {
             Defaults[.floatingWindowOrigin] = StoredWindowOrigin(origin)
         }
         return configuration
-    }
-
-    private var selectedPanel: PanelEditorPanel? {
-        let panels = PanelEditorProfileStore.shared.panels
-        let selectedPanelID = Defaults[.selectedPanelEditorPanelID]
-        return panels.first { $0.id == selectedPanelID } ?? panels.first
     }
 
     // MARK: - Minimized Configuration

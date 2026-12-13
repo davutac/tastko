@@ -1,10 +1,28 @@
 import SwiftUI
 
+// MARK: - KeycapGroup
+/// Adjacent glass keys share a backdrop pass. Other styles need no material container.
+struct KeycapGroup: ViewModifier {
+    @Environment(\.keycapStyle) private var style
+
+    // MARK: - Body
+    func body(content: Content) -> some View {
+        if style == .glass {
+            GlassEffectContainer(spacing: 0) { content }
+        }
+        else {
+            content
+        }
+    }
+}
+
 // MARK: - KeycapSurface
 /// Draws a keycap and its content using the environment's style and palette.
 /// `fill` overrides the palette's key color, for keys that bring their own.
 struct KeycapSurface<KeyShape: Shape, Content: View>: View {
     let shape: KeyShape
+    var role: KeycapRole = .typing
+    var scale: CGFloat = 1
     var fill: Color?
     var isPressed = false
     var isHovered = false
@@ -14,6 +32,7 @@ struct KeycapSurface<KeyShape: Shape, Content: View>: View {
     @Environment(\.keyboardPalette) private var palette
     @Environment(\.keycapStyle) private var style
     @Environment(\.colorSchemeContrast) private var contrast
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
     // MARK: - Body
     var body: some View {
@@ -21,6 +40,8 @@ struct KeycapSurface<KeyShape: Shape, Content: View>: View {
             .overlay {
                 if let borderColor {
                     shape.stroke(borderColor, lineWidth: borderWidth)
+                        // Keep the outside edge aligned with a one-point stroke at any weight.
+                        .padding((borderWidth - 1) / 2)
                         .allowsHitTesting(false)
                 }
             }
@@ -32,7 +53,11 @@ struct KeycapSurface<KeyShape: Shape, Content: View>: View {
     /// `.identity` glass misplaces a pressed key scaled inside a `GlassEffectContainer`.
     @ViewBuilder
     private var keycap: some View {
-        let keycap = content.background { surface.allowsHitTesting(false) }
+        let keycap =
+            content
+            .foregroundStyle(palette.label(for: role))
+            .offset(y: -skirtHeight / 2)
+            .background { surface.allowsHitTesting(false) }
         if style == .glass {
             keycap.glassEffect(.regular.tint(glassTint), in: shape)
         }
@@ -53,32 +78,28 @@ struct KeycapSurface<KeyShape: Shape, Content: View>: View {
         case .underline: underline
         case .glass:
             // Native glass desaturates in the nonactivating keyboard panel.
-            if let fill { face(fill.opacity(0.65)) }
+            face(keyFill.opacity(glassFaceOpacity))
         case .soft: soft
         case .inset: inset
         case .bold: face(keyFill)
         }
     }
 
-    /// A darker skirt with a drop edge, topped by an inset face that sinks when pressed.
-    private var mechanical: some View {
-        ZStack {
-            if !isPressed {
-                shape
-                    .fill(palette.keyEdge)
-                    .offset(y: KeyboardDesign.Metrics.keySkirtHeight)
-            }
+    // MARK: - Mechanical
+    /// Keep the ledge inside the key's bounds, even at the smallest keyboard scale.
+    private var skirtHeight: CGFloat {
+        style == .mechanical && !isPressed ? KeyboardDesign.Metrics.keySkirtHeight * scale : 0
+    }
 
-            shape.fill(keyFill.mix(with: .black, by: palette.colorScheme == .dark ? 0.25 : 0.12))
+    private var mechanical: some View {
+        let inset = KeyboardDesign.Metrics.keyFaceInset * scale
+        return ZStack {
+            shape.fill(ledgeColor)
 
             face(keyFill)
-                .padding(.horizontal, KeyboardDesign.Metrics.keyFaceInset)
-                .padding(.top, KeyboardDesign.Metrics.keyFaceInset / 2)
-                .padding(
-                    .bottom,
-                    KeyboardDesign.Metrics.keyFaceInset / 2
-                        + (isPressed ? 0 : KeyboardDesign.Metrics.keySkirtHeight)
-                )
+                .padding(.horizontal, inset)
+                .padding(.top, inset / 2)
+                .padding(.bottom, inset / 2 + skirtHeight)
         }
     }
 
@@ -113,7 +134,7 @@ struct KeycapSurface<KeyShape: Shape, Content: View>: View {
 
     /// A transparent key defined by its border; keys with their own color stay filled.
     private var outline: some View {
-        face(fill ?? .clear)
+        face(fill ?? (role == .returnKey ? keyFill : .clear))
     }
 
     /// A face with a bar along its bottom edge that carries the key's state color.
@@ -173,13 +194,21 @@ struct KeycapSurface<KeyShape: Shape, Content: View>: View {
     }
 
     // MARK: - Colors
-    private var keyFill: Color { fill ?? palette.keyFill }
+    private var keyFill: Color { fill ?? palette.fill(for: role) }
+
+    private var ledgeColor: Color {
+        if palette.colorScheme == .dark { return keyFill.mix(with: .black, by: 0.30) }
+        return keyFill.mix(with: role == .returnKey ? .black : palette.label, by: 0.24)
+    }
+
+    private var glassFaceOpacity: Double {
+        if reduceTransparency || emphasizesBorders { return 1 }
+        if fill != nil { return 0.65 }
+        return role == .returnKey ? 0.9 : 0.5
+    }
 
     private var glassTint: Color? {
-        guard let fill else { return tint }
-        if isPressed { return fill.mix(with: palette.active, by: 0.18) }
-        if isHovered { return fill.mix(with: palette.label, by: 0.06) }
-        return fill
+        fill ?? (role == .returnKey ? keyFill : nil)
     }
 
     private var highlightColor: Color {
@@ -191,10 +220,10 @@ struct KeycapSurface<KeyShape: Shape, Content: View>: View {
     }
 
     private var tint: Color? {
-        if isPressed { return palette.active.opacity(0.28) }
+        if isPressed { return palette.active.opacity(0.24) }
         // Keys with their own color keep it while latched; the border marks them instead.
         if isActive, fill == nil { return palette.active.opacity(0.16) }
-        if isHovered { return palette.label.opacity(0.06) }
+        if isHovered { return palette.label(for: role).opacity(0.10) }
         return nil
     }
 
@@ -208,9 +237,10 @@ struct KeycapSurface<KeyShape: Shape, Content: View>: View {
         if style == .underline { return emphasizesBorders ? palette.label.opacity(0.55) : nil }
         if let accentColor { return accentColor }
         if emphasizesBorders { return palette.label.opacity(0.55) }
+        if isHovered && style != .bold { return palette.label.opacity(0.4) }
         switch style {
         case .raised: return palette.border
-        case .outline: return palette.label.opacity(isHovered ? 0.4 : 0.24)
+        case .outline: return palette.label.opacity(0.24)
         case .bold: return palette.label.opacity(isHovered ? 0.85 : 0.6)
         case .glass: return palette.label.opacity(0.08)
         default: return nil
@@ -221,24 +251,5 @@ struct KeycapSurface<KeyShape: Shape, Content: View>: View {
         if style == .bold { return accentColor == nil ? 2 : 3 }
         if emphasizesBorders || isDeadKey { return 2 }
         return accentColor == nil ? 1 : 1.5
-    }
-}
-
-// MARK: - Keycap Label Inset
-extension View {
-    /// Keeps a keycap's label on its face, clear of any skirt the current style draws.
-    func keycapLabelInset(isPressed: Bool) -> some View {
-        modifier(KeycapLabelInset(isPressed: isPressed))
-    }
-}
-
-// MARK: - KeycapLabelInset
-private struct KeycapLabelInset: ViewModifier {
-    let isPressed: Bool
-    @Environment(\.keycapStyle) private var style
-
-    // MARK: - Body
-    func body(content: Content) -> some View {
-        content.padding(.bottom, isPressed ? 0 : style.labelBottomInset)
     }
 }

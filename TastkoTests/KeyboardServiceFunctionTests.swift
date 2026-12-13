@@ -14,12 +14,12 @@ extension KeyboardServiceTests {
             eventPoster: poster
         )
 
-        try service.toggleFunction()
+        try service.toggleLock(.function)
         #expect(poster.events == [.key(.function, [.function], true)])
         #expect(service.heldModifiers == [.function])
         #expect(service.latchedModifiers.isEmpty)
 
-        try service.toggleFunction()
+        try service.toggleLock(.function)
         #expect(poster.events == [.key(.function, [.function], true), .key(.function, [], false)])
         #expect(service.heldModifiers.isEmpty)
     }
@@ -54,14 +54,14 @@ extension KeyboardServiceTests {
             eventPoster: poster,
             physicalKeyboard: physical
         )
-        try service.toggleFunction()
+        try service.toggleLock(.function)
         // Reproduce the live mismatch after the app's Fn click: keycode down, flag off.
         hardware.snapshot = PhysicalKeyboardSnapshot(pressedKeys: [.function])
         physical.refresh()
-        try service.toggleFunction()
+        try service.toggleLock(.function)
         #expect(service.effectiveModifiers.contains(.function) == false)
-        try service.toggleFunction()
-        try service.toggleFunction()
+        try service.toggleLock(.function)
+        try service.toggleLock(.function)
         #expect(
             poster.events == [
                 .key(.function, [.function], true), .key(.function, [], false),
@@ -78,7 +78,7 @@ extension KeyboardServiceTests {
             eventPoster: poster
         )
         try service.toggleLatch(.leftCommand)
-        try service.toggleFunction()
+        try service.toggleLock(.function)
         #expect(service.heldModifiers == [.function])
         #expect(service.effectiveModifiers == [.leftCommand, .function])
         #expect(
@@ -99,26 +99,28 @@ extension KeyboardServiceTests {
                 .key(.leftCommand, [.function], false),
             ]
         )
-        try service.toggleFunction()
+        try service.toggleLock(.function)
         #expect(poster.events.last == .key(.function, [], false))
         #expect(service.heldModifiers.isEmpty)
     }
 
     // MARK: - Fn Latch Routing
-    @Test func latchingFunctionTogglesTheSameHold() throws {
+    @Test func latchingFunctionAppliesOnlyToTheNextKey() throws {
         let poster = FakeKeyboardEventPoster()
         let service = KeyboardService(
             targetResolver: FakeKeyboardTargetResolver(),
             eventPoster: poster
         )
         let receipt = try service.toggleLatch(.function)
-        #expect(receipt.method == .keyEvent)
-        #expect(service.latchedModifiers.isEmpty)
-        #expect(service.heldModifiers == [.function])
-        try service.tapModifier(.function)
+        #expect(receipt.method == .modifierState)
+        #expect(service.latchedModifiers == [.function])
+        #expect(service.heldModifiers.isEmpty)
+        try service.tap(KeyStroke(.f3, modifiers: service.modifierFlags))
         #expect(
             poster.events == [
-                .key(.function, [.function], true), .key(.function, [], false),
+                .key(.function, [.function], true),
+                .key(.f3, [.function], true), .key(.f3, [.function], false),
+                .key(.function, [], false),
             ]
         )
         #expect(service.latchedModifiers.isEmpty)
@@ -132,13 +134,13 @@ extension KeyboardServiceTests {
             targetResolver: FakeKeyboardTargetResolver(),
             eventPoster: poster
         )
-        try service.toggleFunction()
+        try service.toggleLock(.function)
         try service.tap(KeyStroke(.a, modifiers: [.function]))
         #expect(service.heldModifiers == [.function])
         service.releaseAll()
         #expect(service.heldModifiers.isEmpty)
-        try service.toggleFunction()
-        try service.toggleFunction()
+        try service.toggleLock(.function)
+        try service.toggleLock(.function)
         #expect(service.heldModifiers.isEmpty)
         #expect(
             poster.events == [
@@ -165,7 +167,7 @@ extension KeyboardServiceTests {
             eventPoster: poster,
             physicalKeyboard: physical
         )
-        try service.toggleFunction()
+        try service.toggleLock(.function)
         try service.toggleLatch(.function)
         service.releaseAll()
         #expect(poster.events.isEmpty)
@@ -183,11 +185,11 @@ extension KeyboardServiceTests {
             eventPoster: poster,
             canPostEvents: { true }
         )
-        try service.toggleFunction()
+        try service.toggleLock(.function)
         service.setScreenLocked(true, allowsInput: true)
         #expect(service.heldModifiers.isEmpty)
         #expect(poster.events == [.key(.function, [.function], true), .key(.function, [], false)])
-        try service.toggleFunction()
+        try service.toggleLock(.function)
         #expect(service.heldModifiers == [.function])
         service.setScreenLocked(false, allowsInput: false)
         #expect(service.heldModifiers.isEmpty)
@@ -208,7 +210,7 @@ extension KeyboardServiceTests {
         )
         try service.toggleLatch(.leftCommand)
         try service.toggleLatch(.leftShift)
-        try service.toggleFunction()
+        try service.toggleLock(.function)
         service.releaseAll()
         #expect(service.latchedModifiers.isEmpty)
         #expect(service.heldModifiers.isEmpty)
@@ -245,8 +247,8 @@ extension KeyboardServiceTests {
             eventPoster: poster,
             physicalKeyboard: physical
         )
-        try service.toggleFunction()
-        try service.toggleFunction()
+        try service.toggleLock(.function)
+        try service.toggleLock(.function)
         #expect(
             poster.events == [
                 .key(.function, [.function, .option, .capsLock], true),
@@ -266,13 +268,13 @@ extension KeyboardServiceTests {
             eventPoster: poster
         )
         #expect(throws: KeyboardServiceError.eventCreationFailed) {
-            try service.toggleFunction()
+            try service.toggleLock(.function)
         }
         #expect(service.lastError == .eventCreationFailed)
         #expect(service.heldModifiers.isEmpty)
         #expect(poster.events.isEmpty)
-        try service.toggleFunction()
-        try service.toggleFunction()
+        try service.toggleLock(.function)
+        try service.toggleLock(.function)
         #expect(service.lastError == nil)
         #expect(poster.events == [.key(.function, [.function], true), .key(.function, [], false)])
     }
@@ -285,14 +287,14 @@ extension KeyboardServiceTests {
             targetResolver: FakeKeyboardTargetResolver(),
             eventPoster: poster
         )
-        try service.toggleFunction()
+        try service.toggleLock(.function)
         #expect(throws: KeyboardServiceError.eventCreationFailed) {
-            try service.toggleFunction()
+            try service.toggleLock(.function)
         }
         #expect(service.lastError == .eventCreationFailed)
         #expect(service.heldModifiers == [.function])
         #expect(poster.events == [.key(.function, [.function], true)])
-        try service.toggleFunction()
+        try service.toggleLock(.function)
         #expect(service.heldModifiers.isEmpty)
         #expect(service.lastError == nil)
         #expect(poster.events == [.key(.function, [.function], true), .key(.function, [], false)])

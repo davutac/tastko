@@ -1,5 +1,6 @@
 import CoreGraphics
 import Defaults
+import Foundation
 
 // MARK: - StoredWindowSize
 nonisolated struct StoredWindowSize: Codable, Defaults.Serializable, Equatable {
@@ -71,6 +72,22 @@ enum FloatingWindowDefaults {
         )
     }
 
+    // MARK: - Layout Preferences
+    // A temporary home isolates Panel Editor files, but macOS still shares the Debug
+    // app's defaults across UI test launches unless we give them a separate suite.
+    static let preferences: UserDefaults = {
+        #if DEBUG
+            if let suite = ProcessInfo.processInfo.environment["TASTKO_UI_TEST_SUITE"],
+                suite.hasPrefix("com.davutcaliskan.TastkoUITests."),
+                let defaults = UserDefaults(suiteName: suite)
+            {
+                return defaults
+            }
+        #endif
+        return .standard
+    }()
+
+    // MARK: - Saved Geometry
     static var size: CGSize {
         Defaults[.floatingWindowSize].cgSize.validWindowConstraint(fallback: defaultSize)
     }
@@ -141,7 +158,11 @@ extension Defaults.Keys {
     static let keycapStyle = Defaults.Key<KeycapStyle>("keycapStyle", default: .mechanical)
     static let keycapCorners = Defaults.Key<KeycapCorners>("keycapCorners", default: .standard)
 
-    static let functionToolbarVisible = Defaults.Key<Bool>("functionToolbarVisible", default: false)
+    @MainActor static let functionToolbarVisible = Defaults.Key<Bool>(
+        "functionToolbarVisible",
+        default: false,
+        suite: FloatingWindowDefaults.preferences
+    )
     static let hotCornerDwellDuration = Defaults.Key<Double>(
         "hotCornerDwellDuration",
         default: PointerVisibilityPolicy.defaultCornerDwell
@@ -158,33 +179,56 @@ extension Defaults.Keys {
         default: ""
     )
     static let textPredictionEnabled = Defaults.Key<Bool>("textPredictionEnabled", default: true)
-    static let swipeTypingEnabled = Defaults.Key<Bool>("swipeTypingEnabled", default: true)
+    static let keyActivation = Defaults.Key<KeyActivation>("keyActivation", default: .system)
+    @MainActor static let keyRightClick = Defaults.Key<KeyRightClick>(
+        "keyRightClick",
+        default: .shifted,
+        suite: FloatingWindowDefaults.preferences
+    )
+    static let sentenceCapitalization = Defaults.Key<KeyboardWritingPreference>(
+        "sentenceCapitalization",
+        default: .system
+    )
+    static let punctuationSpacing = Defaults.Key<KeyboardWritingPreference>(
+        "punctuationSpacing",
+        default: .system
+    )
+    static let keyDwellEnabled = Defaults.Key<Bool>("keyDwellEnabled", default: false)
+    static let keyDwellDuration = Defaults.Key<Double>("keyDwellDuration", default: 1.0)
+    static let keyDwellTolerance = Defaults.Key<Double>("keyDwellTolerance", default: 8)
+    static let swipeTypingEnabled = Defaults.Key<Bool>("swipeTypingEnabled", default: false)
 
-    static let floatingWindowSize = Defaults.Key<StoredWindowSize>(
+    @MainActor static let floatingWindowSize = Defaults.Key<StoredWindowSize>(
         "floatingWindowSize",
-        default: StoredWindowSize(FloatingWindowDefaults.defaultSize)
+        default: StoredWindowSize(FloatingWindowDefaults.defaultSize),
+        suite: FloatingWindowDefaults.preferences
     )
 
-    static let floatingWindowMinimumScale = Defaults.Key<Double>(
+    @MainActor static let floatingWindowMinimumScale = Defaults.Key<Double>(
         "floatingWindowMinimumScale",
-        default: Double(FloatingWindowDefaults.defaultMinimumKeyboardScale)
+        default: Double(FloatingWindowDefaults.defaultMinimumKeyboardScale),
+        suite: FloatingWindowDefaults.preferences
     )
 
-    static let floatingWindowMiniSize = Defaults.Key<StoredWindowSize>(
+    @MainActor static let floatingWindowMiniSize = Defaults.Key<StoredWindowSize>(
         "floatingWindowMiniSize",
-        default: StoredWindowSize(FloatingWindowDefaults.defaultMiniSize)
+        default: StoredWindowSize(FloatingWindowDefaults.defaultMiniSize),
+        suite: FloatingWindowDefaults.preferences
     )
 
-    static let floatingWindowOrigin = Defaults.Key<StoredWindowOrigin?>(
-        "floatingWindowOrigin"
+    @MainActor static let floatingWindowOrigin = Defaults.Key<StoredWindowOrigin?>(
+        "floatingWindowOrigin",
+        suite: FloatingWindowDefaults.preferences
     )
 
-    static let floatingWindowMiniOrigin = Defaults.Key<StoredWindowOrigin?>(
-        "floatingWindowMiniOrigin"
+    @MainActor static let floatingWindowMiniOrigin = Defaults.Key<StoredWindowOrigin?>(
+        "floatingWindowMiniOrigin",
+        suite: FloatingWindowDefaults.preferences
     )
 
-    static let selectedPanelEditorPanelID = Defaults.Key<String?>(
-        "selectedPanelEditorPanelID"
+    @MainActor static let selectedPanelEditorPanelID = Defaults.Key<String?>(
+        "selectedPanelEditorPanelID",
+        suite: FloatingWindowDefaults.preferences
     )
 }
 

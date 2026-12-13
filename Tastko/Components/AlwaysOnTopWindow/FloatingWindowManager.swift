@@ -28,7 +28,9 @@ final class FloatingWindowManager {
     }
 
     private var windows: [FloatingWindowID: WindowInstance] = [:]
-    private let geometryStore = FloatingWindowGeometryStore()
+    private let geometryStore = FloatingWindowGeometryStore(
+        userDefaults: FloatingWindowDefaults.preferences
+    )
 
     private init() {}
 

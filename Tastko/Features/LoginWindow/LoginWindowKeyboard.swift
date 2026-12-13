@@ -46,6 +46,7 @@ nonisolated struct LoginWindowKeyboard: Codable {
                     && frame.maxX <= panel.size.width + 1
                     && frame.maxY <= panel.size.height + 1
                     && button.fontSize.isFinite && button.fontSize > 0
+                    && button.pressBehavior != .sticky
                     && button.primaryAction == Self.loginAction(button.primaryAction)
                     && button.secondaryAction == Self.loginAction(button.secondaryAction)
             })
@@ -87,17 +88,23 @@ nonisolated struct LoginWindowKeyboard: Codable {
                     shape: button.shape,
                     primaryAction: primary,
                     secondaryAction: secondary,
-                    pressBehavior: button.pressBehavior
+                    pressBehavior: button.pressBehavior == .sticky
+                        ? .pressAndRelease : button.pressBehavior
                 )
             }
         )
     }
 
+    // MARK: - Login Actions
     private static func loginAction(_ action: KeyAction) -> KeyAction {
         switch action {
         case .text(let text): text.count == 1 ? action : .none
-        case .toggleFunctionToolbar, .cycleKeyboardLanguage: .none
-        case .none, .keyStroke, .modifier: action
+        case .toggleFunctionToolbar, .cycleKeyboardLanguage, .system, .macro, .panel: .none
+        case .keyStroke(let stroke):
+            !stroke.key.isSystemControl
+                && stroke.modifiers.isDisjoint(with: [.control, .command, .function])
+                ? action : .none
+        case .none, .modifier: action
         }
     }
 }

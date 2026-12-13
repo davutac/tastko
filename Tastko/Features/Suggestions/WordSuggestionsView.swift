@@ -3,25 +3,19 @@ import SwiftUI
 // MARK: - WordSuggestionsView
 struct WordSuggestionsView: View {
     let service: TextPredictionService
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     // MARK: - Body
     var body: some View {
         FittingSuggestionRowLayout(spacing: KeyboardDesign.Metrics.rowSpacing) {
             ForEach(Array(service.suggestions.enumerated()), id: \.element) { index, word in
                 WordSuggestionButton(word: word, index: index, service: service)
-                    .transition(
-                        reduceMotion ? .identity : .offset(x: -8).combined(with: .opacity)
-                    )
+                    .transition(.identity)
             }
         }
-        .clipped()
         .frame(maxWidth: .infinity, alignment: .leading)
         .frame(height: KeyboardDesign.Metrics.suggestionHeight)
-        .animation(
-            reduceMotion ? nil : .smooth(duration: 0.32),
-            value: service.suggestions
-        )
+        // Reordered words must not travel across other buttons while the user is aiming.
+        .animation(nil, value: service.suggestions)
     }
 }
 

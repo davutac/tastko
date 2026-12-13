@@ -30,6 +30,51 @@ struct SwipeTypingInputTests {
         #expect(poster.events == [.key(.a, [], true), .key(.a, [], false)])
     }
 
+    // MARK: - Stationary Letter Repeat
+    @Test func holdRepeatsAndReleaseDoesNotTypeAnExtraLetter() async throws {
+        let controller = makeController(
+            timing: KeyRepeatTiming(delay: .zero, interval: .milliseconds(5))
+        )
+        let a = letterButton("a")
+        controller.pointerDown(a, at: center(of: a), time: 0)
+        controller.press(a, with: .leftClick)
+        let deadline = ContinuousClock.now + .seconds(2)
+        while poster.events.count < 2 && ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(2))
+        }
+        controller.release(a)
+        #expect(poster.events.first == .key(.a, [], true))
+        #expect(poster.events.contains(.keyRepeat(.a, [])))
+        #expect(poster.events.last == .key(.a, [], false))
+        #expect(poster.events.filter { $0 == .key(.a, [], true) }.count == 1)
+        let finished = poster.events
+        try await Task.sleep(for: .milliseconds(15))
+        #expect(poster.events == finished)
+    }
+
+    // MARK: - Swipe Cancellation
+    @Test func movingOffTheLetterOrCancellingInputPreventsStationaryRepeat() async throws {
+        let controller = makeController(
+            timing: KeyRepeatTiming(delay: .zero, interval: .milliseconds(5))
+        )
+        let a = letterButton("a")
+        let origin = center(of: a)
+        controller.pointerDown(a, at: origin, time: 0)
+        controller.press(a, with: .leftClick)
+        let moved = CGPoint(x: origin.x + 2 * a.frame.width, y: origin.y)
+        #expect(controller.pointerMoved(a, to: moved, time: 0.1) == .swiping)
+        try await Task.sleep(for: .milliseconds(15))
+        #expect(poster.events.isEmpty)
+        controller.cancel(a)
+        controller.pointerDown(a, at: origin, time: 1)
+        controller.press(a, with: .leftClick)
+        keyboard.cancelPresses()
+        try await Task.sleep(for: .milliseconds(15))
+        controller.release(a)
+        #expect(poster.events.isEmpty)
+    }
+
+    // MARK: - Non-Pointer Activation
     @Test func letterTypesOnPressWithoutAPointerPosition() {
         let controller = makeController()
         let a = letterButton("a")
@@ -109,6 +154,7 @@ struct SwipeTypingInputTests {
     }
 
     private func makeController(
+        timing: KeyRepeatTiming? = nil,
         swipeContext: @escaping () -> PredictionContext? = { nil },
         insertSwipedWord: @escaping (String, [String], PredictionContext) -> Bool = { _, _, _ in
             false
@@ -130,6 +176,8 @@ struct SwipeTypingInputTests {
                 soundPlayer: FakeSystemSoundPlayer(soundID: 7),
                 preference: Defaults.Key("buttonSound", default: .keyClick, suite: suite)
             ),
+            timing: timing,
+            pointerOptions: { KeyPointerOptions(enterOnRelease: false, rightClick: .rightClick) },
             swipe: swipe,
             swipeContext: swipeContext,
             insertSwipedWord: insertSwipedWord

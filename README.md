@@ -1,6 +1,6 @@
 # Tastko
 
-A floating accessibility keyboard for macOS. Type into other apps without taking focus, use custom Panel Editor layouts, swipe across the letters to type whole words in English and German, and get word suggestions from macOS or Apple Intelligence.
+A floating accessibility keyboard for macOS. Type into other apps without taking focus, swipe across letters to type whole words in English and German, and get word suggestions from macOS or Apple Intelligence.
 
 ![Tastko accessibility keyboard with an English layout](docs/images/tastko-keyboard.webp)
 
@@ -10,10 +10,27 @@ Requires an Apple Silicon Mac running macOS 27 or later.
 
 1. [Download the latest release](https://github.com/davutac/tastko/releases/latest), open the DMG, and drag Tastko into Applications.
 2. Open Tastko and allow it in System Settings → Privacy & Security → Accessibility.
-3. Open Panel Editor from Tastko's panel menu, save a keyboard, and reload profiles.
-4. Select a text field in another app and click the keys to type.
+3. Select a text field in another app and click the keys to type.
 
 Apple Intelligence suggestions require Apple Intelligence to be enabled and its model downloaded. macOS suggestions work without it.
+
+## Keyboard layouts
+
+Tastko opens with **Standard** if you have no custom keyboards. Click the layout name in the titlebar to switch to **Large Keys** for bigger targets at the same window width. Both built-in layouts follow the active macOS input source. Tastko remembers your choice between launches.
+
+Panel Editor is optional. To add a custom layout, choose **Open Panel Editor** from the layout menu, save a keyboard, then choose **Reload Panel Editor Profiles**. App-specific panels still appear when you switch to their associated apps.
+
+## Typing and shortcuts
+
+Click **Shift**, **Option**, **Control**, **Command** or **Fn** once to apply it to the next key. Combine modifiers by selecting them in sequence. Double-click a modifier to lock it, then click either side to release it. VoiceOver also offers **Lock modifier** and **Unlock modifier**.
+
+The function row follows the connected keyboard and the Mac's standard function key preference. Select **Fn** to switch layers. Fn with Delete, Return or an arrow gives Forward Delete, keypad Enter, Home, End, Page Up or Page Down.
+
+Right-click a key to send it with Shift. For example, right-clicking A types “A” and right-clicking Left Arrow extends the selection. Change this in **Settings → Typing → Right-click**.
+
+In **Settings → Typing**, choose when a click enters a key and whether to use dwell, automatic capitalization, punctuation spacing or swipe typing. With mouse-down entry, holding a key repeats it at the Mac's repeat rate. With mouse-up entry, drag off the key to cancel.
+
+See [Keyboard input and Panel Editor macros](docs/keyboard-input.md) for supported recordings, examples, and verification steps.
 
 ## Build
 

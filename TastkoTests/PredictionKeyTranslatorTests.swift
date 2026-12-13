@@ -47,7 +47,22 @@ struct PredictionKeyTranslatorTests {
         #expect(translator.edit(for: KeyStroke(key), source: nil) == .reset)
     }
 
-    @Test(arguments: [KeyModifiers.command, .control, .option, .function])
+    // MARK: - Option Layer
+    @Test func optionProducesLayoutCharactersAndCombinesAccents() throws {
+        var translator = PredictionKeyTranslator()
+        let us = try source("com.apple.keylayout.US")
+        #expect(
+            translator.edit(for: KeyStroke(.two, modifiers: .option), source: us) == .insert("™")
+        )
+        #expect(translator.edit(for: KeyStroke(.e, modifiers: .option), source: us) == .unchanged)
+        #expect(translator.isComposing)
+        #expect(translator.edit(for: KeyStroke(.e), source: us) == .insert("é"))
+        #expect(!translator.isComposing)
+        #expect(translator.edit(for: KeyStroke(.delete, modifiers: .option), source: us) == .reset)
+    }
+
+    // MARK: - Shortcuts
+    @Test(arguments: [KeyModifiers.command, .control, .function])
     func shortcutsResetInsteadOfBecomingText(_ modifiers: KeyModifiers) throws {
         var translator = PredictionKeyTranslator()
         #expect(

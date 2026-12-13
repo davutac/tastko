@@ -102,7 +102,7 @@ nonisolated enum KeyActionResolver {
     }
 }
 
-extension KeyAction {
+nonisolated extension KeyAction {
     // MARK: - Shortcuts
     fileprivate nonisolated var isKeyboardShortcut: Bool {
         guard case .keyStroke(let stroke) = self else { return false }
@@ -115,21 +115,17 @@ extension KeyAction {
             return self
         }
 
-        let modifierFlags = modifiers.reduce(into: KeyModifiers(rawValue: 0)) { flags, modifier in
-            flags.formUnion(modifier.modifiers)
-        }
-
         return .keyStroke(
             KeyStroke(
                 stroke.key,
-                modifiers: stroke.modifiers.union(modifierFlags)
-            )
+                modifiers: stroke.modifiers.union(modifiers.flags)
+            ).applyingFunctionLayer
         )
     }
 }
 
 // MARK: - KeyAction State
-extension KeyAction {
+nonisolated extension KeyAction {
     nonisolated var isNone: Bool {
         guard case .none = self else {
             return false
@@ -149,8 +145,12 @@ extension KeyAction {
 
     nonisolated var isRepeatable: Bool {
         switch self {
-        case .none, .modifier(_), .cycleKeyboardLanguage, .toggleFunctionToolbar:
+        case .none, .modifier, .cycleKeyboardLanguage, .toggleFunctionToolbar, .panel:
             false
+        case .macro(let steps):
+            !steps.isEmpty
+        case .system(let control):
+            control.isRepeatable
         case .text(let text):
             !text.isEmpty
         case .keyStroke(let stroke):

@@ -9,24 +9,30 @@ nonisolated struct ModifierLedger: Equatable, Sendable {
     private(set) var pressed: [ModifierKey] = []
     /// One-shot modifiers that apply to the next key, in toggle order.
     private(set) var latched: [ModifierKey] = []
-    /// Whether Tastko holds the Fn key down.
-    private(set) var isFunctionHeld = false
+    /// Modifiers that survive ordinary input until selected again.
+    private(set) var locked: [ModifierKey] = []
 
     // MARK: - Flags
-    /// Flags in effect: physical flags, Tastko's Fn hold, and every pressed modifier.
+    /// Includes temporary shortcut keys and modifiers transferred to a held press.
     func flags(physical: KeyModifiers) -> KeyModifiers {
         pressed.reduce(heldFlags(physical: physical)) { $0.union($1.modifiers) }
     }
 
-    /// Flags held outside the pressed modifier keys: physical keys and Tastko's Fn hold.
+    /// Modifiers that persist independently of an individual keystroke.
     func heldFlags(physical: KeyModifiers) -> KeyModifiers {
-        physical.union(isFunctionHeld ? .function : [])
+        physical.union(locked.flags)
     }
 
     /// Whether posting the modifier key would change nothing.
     func isEngaged(_ modifier: ModifierKey, physical: KeyModifiers) -> Bool {
-        pressed.contains(modifier)
-            || !heldFlags(physical: physical).isDisjoint(with: modifier.modifiers)
+        !flags(physical: physical).isDisjoint(with: modifier.modifiers)
+    }
+
+    // MARK: - Logical Modifiers
+    /// Both sides act as one switch. Keep the original side for the matching key up.
+    func selectedKey(for modifier: ModifierKey) -> ModifierKey? {
+        latched.first { $0.modifiers == modifier.modifiers }
+            ?? locked.first { $0.modifiers == modifier.modifiers }
     }
 
     // MARK: - Transitions
@@ -39,13 +45,15 @@ nonisolated struct ModifierLedger: Equatable, Sendable {
     func releasing(_ modifier: ModifierKey) -> ModifierLedger {
         var next = self
         next.pressed.removeAll { $0 == modifier }
+        next.unlatch(modifier)
+        next.locked.removeAll { $0 == modifier }
         return next
     }
 
-    func holdingFunction(_ isHeld: Bool) -> ModifierLedger {
-        var next = self
-        next.isFunctionHeld = isHeld
-        return next
+    // MARK: - Locking
+    mutating func lock(_ modifier: ModifierKey) {
+        unlatch(modifier)
+        if !locked.contains(modifier) { locked.append(modifier) }
     }
 
     // MARK: - Latches
@@ -65,8 +73,8 @@ nonisolated struct ModifierLedger: Equatable, Sendable {
 }
 
 // MARK: - Modifier Flags
-extension Sequence where Element == ModifierKey {
-    nonisolated var flags: KeyModifiers {
+nonisolated extension Sequence where Element == ModifierKey {
+    var flags: KeyModifiers {
         reduce([]) { $0.union($1.modifiers) }
     }
 }

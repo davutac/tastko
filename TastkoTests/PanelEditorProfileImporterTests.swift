@@ -30,13 +30,14 @@ struct PanelEditorProfileImporterTests {
         #expect(panels.first?.visibleButtons.isEmpty == true)
     }
 
-    @Test(arguments: ["ACSH.systemPanel.dynamic.bestSuggestions", "unrecognized.toolbar"])
-    func doesNotTreatOtherToolbarsAsFunctionKeys(_ panelID: String) throws {
+    @Test func doesNotTreatOtherToolbarsAsFunctionKeys() throws {
         var object = keyButton(id: "TOOLBAR", rect: "{{0, 0}, {30, 20}}", usbKeyCode: 4)
         object["Actions"] = [
             [
                 "ActionType": "ActionToolbarVisibility",
-                "ActionParam": ["PanelID": panelID, "ToolbarVisibilityChangeMode": 3],
+                "ActionParam": [
+                    "PanelID": "unrecognized.toolbar", "ToolbarVisibilityChangeMode": 3,
+                ],
             ]
         ]
         let panels = try PanelEditorProfileImporter.panels(
@@ -45,6 +46,206 @@ struct PanelEditorProfileImporterTests {
             profileDisplayName: "Fixture"
         )
         #expect(panels.first?.buttons.first?.primaryAction == KeyAction.none)
+    }
+
+    // MARK: - Suggestions Toolbar
+    @Test(arguments: [ToolbarVisibilityChange.show, .hide, .toggle])
+    func suggestionCommandsAreIndependentOfTheFunctionRow(_ change: ToolbarVisibilityChange) throws
+    {
+        let button = try imported([
+            [
+                "ActionType": "ActionToolbarVisibility",
+                "ActionParam": [
+                    "PanelID": "ACSH.systemPanel.dynamic.bestSuggestions",
+                    "ToolbarVisibilityChangeMode": change.rawValue,
+                ],
+            ]
+        ])
+        #expect(button.primaryAction == .panel(.suggestions(change)))
+        #expect(!button.primaryAction.isRepeatable)
+        #expect(change.applied(to: false) == (change != .hide))
+        #expect(change.applied(to: true) == (change == .show))
+    }
+
+    // MARK: - Recorded Panel Editor Events
+    @Test func recordingCanCombineUSBKeysMacShortcutsAndLiteralText() throws {
+        let shortcut: [String: Any] = [
+            "ActionType": "ActionPressKeyCode",
+            "ActionParam": [
+                "UsesMacKeyCode": true, "MacKeyCode": 123, "Modifiers": 0x2090_0000,
+                "KeyboardHWID": 47,
+            ],
+            "ActionRecordedOffset": 0.15,
+        ]
+        let text: [String: Any] = [
+            "ActionType": "ActionPressKeyCharSequence",
+            "ActionParam": ["CharString": "  ß\n"],
+        ]
+        let macro: [String: Any] = [
+            "ActionType": "ActionPerformKeyMacro",
+            "ActionParam": [
+                "isStickyKey": true, "Events": [usb(4), shortcut, text],
+            ],
+        ]
+        let button = try imported([macro])
+        #expect(button.pressBehavior == .sticky)
+        #expect(
+            button.primaryAction
+                == .macro([
+                    .key(KeyStroke(.a)), .key(KeyStroke(.leftArrow, modifiers: .command)),
+                    .text("  ß\n"),
+                ])
+        )
+        #expect(button.secondaryAction == .none)
+        #expect(
+            try JSONDecoder().decode(
+                PanelEditorButton.self,
+                from: JSONEncoder().encode(button)
+            ) == button
+        )
+        #expect(try imported([text]).primaryAction == .macro([.text("  ß\n")]))
+        #expect(
+            try imported([usb(4), usb(5)]).primaryAction
+                == .macro([
+                    .key(KeyStroke(.a)), .key(KeyStroke(.b)),
+                ])
+        )
+    }
+
+    // MARK: - Modifier Behavior
+    @Test func honorsDoNotLockAndAlternateRecordingContainer() throws {
+        let momentary: [String: Any] = [
+            "ActionType": "ActionPressKeyCode",
+            "ActionParam": [
+                "UsesMacKeyCode": true, "MacKeyCode": 56, "Modifiers": 0x20000,
+                "shouldNotLockModifier": true,
+            ],
+        ]
+        let result = try imported([
+            [
+                "ActionType": "ActionPerformKeyMacro", "ActionParam": ["Actions": [momentary]],
+            ]
+        ])
+        #expect(result.primaryAction == .modifier(.leftShift))
+        #expect(result.pressBehavior == .momentary)
+    }
+
+    // MARK: - Unsupported Actions
+    @Test func invalidStepsDisableWholeMacroInsteadOfReplayingOnlyTheRecognizedKeys() throws {
+        let invalid: [[String: Any]] = [
+            ["ActionType": "ActionRunScript", "ActionParam": [:]],
+            ["ActionType": "ActionPressKeyCode", "ActionParam": ["MacKeyCode": 65_536]],
+            ["ActionType": "ActionPressKeyCode", "ActionParam": ["MacKeyCode": -1]],
+            ["ActionType": "ActionPressKeyCode", "ActionParam": ["MacKeyCode": false]],
+            ["ActionType": "ActionPressKeyCode", "ActionParam": ["MacKeyCode": 1.5]],
+            ["ActionType": "ActionPressKeyCode", "ActionParam": ["USBKeyCode": 4.5]],
+            [
+                "ActionType": "ActionPressKeyCode",
+                "ActionParam": ["MacKeyCode": 4, "Modifiers": -1],
+            ],
+            [
+                "ActionType": "ActionPressKeyCode",
+                "ActionParam": ["MacKeyCode": 4, "Modifiers": true],
+            ],
+            [
+                "ActionType": "ActionPressKeyCode",
+                "ActionParam": ["MacKeyCode": 4, "Modifiers": 0.1],
+            ],
+            ["ActionType": "ActionPressKeyCode", "ActionParam": ["USBKeyCode": 500]],
+            ["ActionType": "ActionPressKeyCharSequence", "ActionParam": [:]],
+        ]
+        for action in invalid {
+            let macro: [String: Any] = [
+                "ActionType": "ActionPerformKeyMacro",
+                "ActionParam": ["Events": [usb(4), action, usb(5)]],
+            ]
+            let button = try imported([macro])
+            #expect(button.primaryAction == .none)
+            #expect(button.secondaryAction == .none)
+        }
+    }
+
+    // MARK: - Extended Usages
+    @Test func keypadInternationalAndExtendedFunctionUsages() throws {
+        let pairs: [(Int, Key)] = [
+            (83, .keypadClear), (103, .keypadEquals), (104, .f13), (105, .f14), (106, .f15),
+            (107, .f16), (108, .f17), (109, .f18), (110, .f19), (111, .f20), (117, .help),
+            (127, .mute), (128, .volumeUp), (129, .volumeDown), (133, .jisKeypadComma),
+            (135, .jisUnderscore), (137, .jisYen), (144, .jisKana), (145, .jisEisu),
+        ]
+        for (code, key) in pairs {
+            #expect(try imported([usb(code)]).primaryAction == .keyStroke(KeyStroke(key)))
+        }
+    }
+
+    // MARK: - System and Panel Commands
+    @Test func systemActionsAreLimitedToKeyboardControls() throws {
+        for (name, control) in [
+            ("Search", SystemControl.spotlight), ("VoiceCommand", .dictation),
+            ("DoNotDisturb", .doNotDisturb), ("Expose", .missionControl),
+            ("VolumeUp", .volumeUp), ("PlayPause", .playPause),
+        ] {
+            let button = try imported([
+                ["ActionType": "ActionSystem", "ActionParam": ["Action": name]]
+            ])
+            #expect(button.primaryAction == .system(control))
+            #expect(button.title == control.presentation.title)
+        }
+        let unsupported = try imported([
+            ["ActionType": "ActionSystem", "ActionParam": ["Action": "Restart"]]
+        ])
+        #expect(unsupported.primaryAction == .none)
+        let open = try imported([
+            ["ActionType": "ActionOpenPanel", "ActionParam": ["PanelID": "SIBLING"]]
+        ])
+        #expect(open.primaryAction == .panel(.open("SIBLING")))
+        let unknown = try imported([
+            [
+                "ActionType": "ActionOpenPanel",
+                "ActionParam": ["PanelID": "ACSH.systemPanel.unknown"],
+            ]
+        ])
+        #expect(unknown.primaryAction == .none)
+        #expect(try imported([["ActionType": "ActionBack"]]).primaryAction == .panel(.back))
+        #expect(
+            try imported([["ActionType": "ActionOpenPanelEditor"]]).primaryAction
+                == .panel(.openEditor)
+        )
+        for mode in [1, 2] {
+            let button = try imported([
+                [
+                    "ActionType": "ActionToolbarVisibility",
+                    "ActionParam": [
+                        "PanelID": "ACSH.systemPanel.dynamic.bestFunctionKeys",
+                        "ToolbarVisibilityChangeMode": mode,
+                    ],
+                ]
+            ])
+            #expect(button.primaryAction == .panel(.functionToolbar(visible: mode == 1)))
+        }
+    }
+
+    // MARK: - Raw Actions
+    private func usb(_ usage: Int) -> [String: Any] {
+        ["ActionType": "ActionPressKeyCode", "ActionParam": ["USBKeyCode": usage]]
+    }
+
+    // MARK: - Property List Round Trip
+    private func imported(_ actions: [[String: Any]]) throws -> PanelEditorButton {
+        var object = keyButton(id: "fixture", rect: "{{0, 0}, {40, 40}}", usbKeyCode: 4)
+        object["Actions"] = actions
+        let data = try PropertyListSerialization.data(
+            fromPropertyList: definitions(panelObjects: [object]),
+            format: .binary,
+            options: 0
+        )
+        let plist = try PropertyListSerialization.propertyList(from: data, format: nil)
+        let result = try PanelEditorProfileImporter.panels(
+            from: try #require(plist as? [String: Any]),
+            profileIdentifier: "PROFILE",
+            profileDisplayName: "Example"
+        )
+        return try #require(result.first?.buttons.first)
     }
 
     // MARK: - Profile Colors

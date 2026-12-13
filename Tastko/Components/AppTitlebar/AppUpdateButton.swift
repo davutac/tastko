@@ -11,7 +11,6 @@ struct AppUpdateButton: View {
             Button("Update Tastko", systemImage: "arrow.down.circle.fill") {
                 updateService.checkForUpdates()
             }
-            .buttonStyle(.plain)
             .labelStyle(.iconOnly)
             .foregroundStyle(.blue)
             .accessibilityLabel("Update Tastko to version \(version)")

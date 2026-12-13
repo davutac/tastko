@@ -4,11 +4,9 @@ final class TastkoUITests: XCTestCase {
     // MARK: - Fitted Keyboard Window
     @MainActor
     func testToolbarWindowFitsAfterTogglesAndResize() throws {
-        let app = XCUIApplication()
-        app.launchArguments += [
-            "-pointerAutoHideEnabled", "NO", "-experimentalLockScreenDisplay", "YES",
-        ]
+        let app = try keyboardApplication(lockScreen: true)
         app.launch()
+        defer { app.terminate() }
         let toggle = app.buttons["function-toolbar-toggle"]
         XCTAssertTrue(toggle.waitForExistence(timeout: 5))
         let panel = app.descendants(matching: .dialog).firstMatch
@@ -17,8 +15,10 @@ final class TastkoUITests: XCTestCase {
         let initialFrame = panel.frame
         let initiallyShown = toggle.value as? String == "Shown"
 
+        // MARK: - Titlebar Alignment
         func assertTitlebarFits() {
-            XCTAssertLessThan(abs(close.frame.minY - panel.frame.minY), 5)
+            // The Close button is centered in the 32-point titlebar, with padding above it.
+            XCTAssertEqual(close.frame.midY - panel.frame.minY, 16, accuracy: 1)
             XCTAssertEqual(app.buttons.matching(identifier: "function-toolbar-toggle").count, 1)
         }
 
@@ -80,14 +80,16 @@ final class TastkoUITests: XCTestCase {
 
     @MainActor
     func testLaunch() throws {
-        let app = XCUIApplication()
+        let app = try keyboardApplication()
         app.launch()
+        app.terminate()
     }
 
     @MainActor
     func testCollapseAndExpand() throws {
-        let app = XCUIApplication()
+        let app = try keyboardApplication()
         app.launch()
+        defer { app.terminate() }
 
         let minimizeButton = app.buttons["Minimize"]
         XCTAssertTrue(minimizeButton.waitForExistence(timeout: 5))
@@ -100,22 +102,62 @@ final class TastkoUITests: XCTestCase {
         XCTAssertTrue(minimizeButton.waitForExistence(timeout: 5))
     }
 
+    // MARK: - Modifier Lock
     @MainActor
-    func testModifierTogglesReliably() throws {
-        let app = XCUIApplication()
+    func testDoubleClickLocksShiftAndAnotherClickReleasesIt() throws {
+        let app = try keyboardApplication()
+        app.launchArguments += ["-keyActivation", "mouseDown"]
         app.launch()
+        defer { app.terminate() }
 
-        let shiftKey = app.buttons.matching(identifier: "⇧").firstMatch
+        let shiftKey = app.buttons["Left Shift"]
         XCTAssertTrue(shiftKey.waitForExistence(timeout: 5))
         XCTAssertFalse(shiftKey.isSelected)
+        shiftKey.doubleClick()
+        XCTAssertTrue(shiftKey.isSelected)
+        XCTAssertEqual(shiftKey.value as? String, "Locked")
+        let otherSide = app.buttons["Right Shift"]
+        XCTAssertTrue(otherSide.isSelected)
+        XCTAssertEqual(otherSide.value as? String, "Locked")
+        let screenshot = XCTAttachment(screenshot: app.dialogs.firstMatch.screenshot())
+        screenshot.name = "Both Shift keys locked"
+        screenshot.lifetime = .keepAlways
+        add(screenshot)
+        otherSide.click()
+        XCTAssertFalse(shiftKey.isSelected)
+        XCTAssertFalse(otherSide.isSelected)
+    }
 
-        for clickIndex in 1...10 {
-            shiftKey.click()
-            XCTAssertEqual(
-                shiftKey.isSelected,
-                clickIndex.isMultiple(of: 2) == false,
-                "Shift did not toggle on click \(clickIndex)"
-            )
-        }
+    // MARK: - Right Click and Fn Layer
+    @MainActor
+    func testRightClickSelectsFnAndSwapsTheToolbarAndNavigationLegends() throws {
+        let app = try keyboardApplication()
+        app.launchArguments += [
+            "-keyActivation", "mouseUp", "-keyRightClick", "primary",
+            "-com.apple.keyboard.fnState", "NO",
+        ]
+        app.launch()
+        defer { app.terminate() }
+        let toggle = app.buttons["function-toolbar-toggle"]
+        XCTAssertTrue(toggle.waitForExistence(timeout: 5))
+        if toggle.value as? String != "Shown" { toggle.click() }
+        let first = app.buttons["function-toolbar-1"]
+        XCTAssertTrue(first.waitForExistence(timeout: 4))
+        let initialLabel = first.label
+        let fn = app.buttons["Function"]
+        XCTAssertTrue(fn.waitForExistence(timeout: 3))
+        fn.rightClick()
+        XCTAssertEqual(fn.value as? String, "Selected")
+        XCTAssertEqual(first.label, "F1")
+        XCTAssertTrue(app.buttons["Page Up"].exists)
+        XCTAssertTrue(app.buttons["Page Down"].exists)
+        let screenshot = XCTAttachment(screenshot: app.dialogs.firstMatch.screenshot())
+        screenshot.name = "Numbered function row and navigation layer"
+        screenshot.lifetime = .keepAlways
+        add(screenshot)
+        fn.click()
+        XCTAssertFalse(fn.isSelected)
+        XCTAssertEqual(first.label, initialLabel)
+        XCTAssertTrue(app.buttons["Up Arrow"].exists)
     }
 }

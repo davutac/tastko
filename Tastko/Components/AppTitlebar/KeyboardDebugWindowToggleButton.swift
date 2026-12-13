@@ -14,7 +14,6 @@ struct KeyboardDebugWindowToggleButton: View {
                 KeyboardDebugWindowContent(hide: actions.hide)
             }
         }
-        .buttonStyle(.plain)
         .accessibilityLabel(accessibilityLabel)
         .labelStyle(.iconOnly)
         .foregroundStyle(floatingWindowManager.isVisible(.keyboardDebug) ? .blue : .primary)

@@ -7,6 +7,7 @@ struct KeyboardStatusView: View {
     @Environment(\.textPredictionService) private var textPredictionService
     @Environment(\.floatingWindowController) private var floatingWindowController
     @Environment(\.keyboardPalette) private var palette
+    @Environment(\.windowDimensions) private var windowDimensions
 
     let profileError: String?
     let reloadProfiles: () -> Void
@@ -15,7 +16,8 @@ struct KeyboardStatusView: View {
 
     // MARK: - Body
     var body: some View {
-        HStack(spacing: KeyboardDesign.Metrics.rowSpacing) {
+        let isCompact = windowDimensions.size.width < KeyboardDesign.Metrics.compactWidth
+        HStack(spacing: isCompact ? 4 : KeyboardDesign.Metrics.rowSpacing) {
             statusContent
                 .frame(maxWidth: .infinity, alignment: .leading)
             KeyboardLanguageCycleButton()
@@ -25,6 +27,8 @@ struct KeyboardStatusView: View {
                 .buttonStyle(.keycap)
                 .fixedSize()
         }
+        .modifier(KeycapGroup())
+        .controlSize(isCompact ? .small : .regular)
         .font(KeyboardDesign.Typography.toolbar)
         .lineLimit(1)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -76,12 +80,25 @@ struct KeyboardStatusView: View {
                 Label(error.localizedDescription, systemImage: "exclamationmark.triangle")
                     .help(error.localizedDescription)
             }
+            else if !floatingWindowController.showsWordSuggestions {
+                Spacer(minLength: 0)
+            }
             else if textPredictionService.hasTextContext {
                 WordSuggestionsView(service: textPredictionService)
             }
             else {
-                Text("Select an input in another app and start typing.")
-                    .foregroundStyle(palette.secondaryLabel)
+                ViewThatFits(in: .horizontal) {
+                    Label(
+                        "Select a text field in another app",
+                        systemImage: "character.cursor.ibeam"
+                    )
+                    Text("Select a text field")
+                    Text("Select field")
+                    Image(systemName: "character.cursor.ibeam")
+                }
+                .foregroundStyle(palette.secondaryLabel)
+                .padding(.leading, KeyboardDesign.Metrics.keyInset)
+                .accessibilityLabel("Select a text field in another app")
             }
         }
     }

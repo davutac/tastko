@@ -74,7 +74,7 @@ struct KeyboardServiceTests {
             try service.toggleLatch(.leftShift)
         }
         #expect(throws: KeyboardServiceError.accessibility(.accessibilityNotAuthorized)) {
-            try service.toggleFunction()
+            try service.toggleLock(.function)
         }
         #expect(service.latchedModifiers.isEmpty)
         #expect(service.heldModifiers.isEmpty)
@@ -117,8 +117,8 @@ struct KeyboardServiceTests {
             targetResolver: FakeKeyboardTargetResolver(target: keyboardServiceTarget()),
             eventPoster: poster
         )
-        try service.toggleFunction()
-        try service.toggleFunction()
+        try service.toggleLock(.function)
+        try service.toggleLock(.function)
         try service.toggleLatch(.leftCommand)
         try service.tap(KeyStroke(.f3, modifiers: service.modifierFlags))
         #expect(service.latchedModifiers.isEmpty)
@@ -132,7 +132,7 @@ struct KeyboardServiceTests {
         )
     }
 
-    @Test func systemControlExecutionReportsFailuresAndConsumesModifiers() async throws {
+    @Test func systemControlExecutionReportsFailuresAndConsumesModifiers() throws {
         let performer = FakeSystemControlPerformer()
         let poster = FakeKeyboardEventPoster()
         let service = KeyboardService(
@@ -141,13 +141,13 @@ struct KeyboardServiceTests {
             systemControlPerformer: performer
         )
         try service.toggleLatch(.leftShift)
-        try await service.perform(.volumeDown)
+        try service.perform(.volumeDown)
         #expect(performer.controls == [.volumeDown])
         #expect(service.latchedModifiers.isEmpty)
         #expect(poster.events == [.key(.leftShift, [.shift], true), .key(.leftShift, [], false)])
         performer.shouldFail = true
-        await #expect(throws: KeyboardServiceError.deliveryFailed("System control unavailable")) {
-            try await service.perform(.brightnessUp)
+        #expect(throws: KeyboardServiceError.deliveryFailed("System control unavailable")) {
+            try service.perform(.brightnessUp)
         }
         #expect(service.lastError == .deliveryFailed("System control unavailable"))
     }

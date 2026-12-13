@@ -14,6 +14,8 @@ final class KeyboardLayoutTranslator {
     private var layoutData: CFData?
     @ObservationIgnored private var sourceID: String?
     private var keyboardType: UInt32 = 0
+    private var deadKeyState: UInt32 = 0
+    var isComposing: Bool { deadKeyState != 0 }
     @ObservationIgnored private var cache: [KeyStroke: KeyboardKeyLabel?] = [:]
 
     // MARK: - Source
@@ -46,6 +48,7 @@ final class KeyboardLayoutTranslator {
             return
         }
         cache.removeAll(keepingCapacity: true)
+        resetComposition()
         sourceID = id
         layoutData = data
         self.keyboardType = keyboardType
@@ -56,67 +59,64 @@ final class KeyboardLayoutTranslator {
         guard Self.isPrintable(stroke.key),
             stroke.modifiers.intersection([.command, .control, .function]).isEmpty
         else { return nil }
-        // Cached labels must still observe layout changes.
+        // A cache hit must still observe input-source and composition changes.
         guard let layoutData else { return nil }
         let keyboardType = keyboardType
-        let cacheKey = KeyStroke(
+        let state = deadKeyState
+        let key = KeyStroke(
             stroke.key,
             modifiers: stroke.modifiers.intersection([.shift, .option, .capsLock])
         )
-        if let cached = cache[cacheKey] { return cached }
-        guard let bytes = CFDataGetBytePtr(layoutData) else { return nil }
-        let layout = UnsafeRawPointer(bytes).assumingMemoryBound(to: UCKeyboardLayout.self)
-        var flags = 0
-        if cacheKey.modifiers.contains(.shift) { flags |= shiftKey }
-        if cacheKey.modifiers.contains(.option) { flags |= optionKey }
-        if cacheKey.modifiers.contains(.capsLock) { flags |= alphaLock }
-        let modifierKeyState = UInt32(flags >> 8)
-        let result: KeyboardKeyLabel? = withUnsafeTemporaryAllocation(
-            of: UniChar.self,
-            capacity: 32
-        ) { buffer in
-            var state: UInt32 = 0
-            var length = 0
-            // Display translation is independent of the receiving editor's composition state.
-            let status = UCKeyTranslate(
-                layout,
-                cacheKey.key.rawValue,
-                UInt16(kUCKeyActionDisplay),
-                modifierKeyState,
-                keyboardType,
-                OptionBits(kUCKeyTranslateNoDeadKeysMask),
-                &state,
-                buffer.count,
-                &length,
-                buffer.baseAddress
+        if let cached = cache[key] { return cached }
+        guard
+            let display = KeyboardLayoutTranslation.translate(
+                key,
+                layoutData: layoutData,
+                keyboardType: keyboardType,
+                display: true
+            ), !display.text.isEmpty,
+            let down = KeyboardLayoutTranslation.translate(
+                key,
+                layoutData: layoutData,
+                keyboardType: keyboardType,
+                state: state
             )
-            guard status == noErr, length > 0, let baseAddress = buffer.baseAddress else {
-                return nil
-            }
-            let title = String(utf16CodeUnits: baseAddress, count: length)
-            guard !title.unicodeScalars.contains(where: { $0.properties.generalCategory == .control })
-            else { return nil }
-            state = 0
-            length = 0
-            let downStatus = UCKeyTranslate(
-                layout,
-                cacheKey.key.rawValue,
-                UInt16(kUCKeyActionDown),
-                modifierKeyState,
-                keyboardType,
-                0,
-                &state,
-                buffer.count,
-                &length,
-                buffer.baseAddress
-            )
-            return KeyboardKeyLabel(
-                title: title,
-                isDeadKey: downStatus == noErr && state != 0 && length == 0
-            )
+        else { return nil }
+        // Preview only a single composed character. For unsupported combinations macOS
+        // emits the spacing accent followed by the original letter.
+        let title = state != 0 && down.text.count == 1 ? down.text : display.text
+        let label = KeyboardKeyLabel(title: title, isDeadKey: down.isComposing)
+        cache[key] = label
+        return label
+    }
+
+    // MARK: - Accent Composition
+    /// Advance only after successful delivery. Looking up the legend of a possible next
+    /// key must never consume the pending accent in the receiving application.
+    func didPost(_ stroke: KeyStroke) {
+        guard let layoutData, Self.isPrintable(stroke.key),
+            stroke.modifiers.intersection([.command, .control, .function]).isEmpty,
+            let result = KeyboardLayoutTranslation.translate(
+                stroke,
+                layoutData: layoutData,
+                keyboardType: keyboardType,
+                state: deadKeyState
+            ), result.isComposing
+        else {
+            resetComposition()
+            return
         }
-        cache[cacheKey] = result
-        return result
+        if deadKeyState != result.state {
+            cache.removeAll(keepingCapacity: true)
+            deadKeyState = result.state
+        }
+    }
+
+    // MARK: - Composition Reset
+    func resetComposition() {
+        guard isComposing else { return }
+        cache.removeAll(keepingCapacity: true)
+        deadKeyState = 0
     }
 
     // MARK: - Printable Keys
@@ -132,6 +132,52 @@ final class KeyboardLayoutTranslator {
             return true
         default:
             return false
+        }
+    }
+}
+
+// MARK: - KeyboardLayoutTranslation
+/// Key legends and the prediction buffer use the same keyboard type and Carbon flags.
+nonisolated struct KeyboardLayoutTranslation {
+    let text: String
+    let state: UInt32
+    var isComposing: Bool { text.isEmpty && state != 0 }
+
+    // MARK: - Native Translation
+    static func translate(
+        _ stroke: KeyStroke,
+        layoutData: CFData,
+        keyboardType: UInt32,
+        state: UInt32 = 0,
+        display: Bool = false
+    ) -> Self? {
+        guard let bytes = CFDataGetBytePtr(layoutData) else { return nil }
+        let layout = UnsafeRawPointer(bytes).assumingMemoryBound(to: UCKeyboardLayout.self)
+        var flags = 0
+        if stroke.modifiers.contains(.shift) { flags |= shiftKey }
+        if stroke.modifiers.contains(.option) { flags |= optionKey }
+        if stroke.modifiers.contains(.capsLock) { flags |= alphaLock }
+        var state = state
+        return withUnsafeTemporaryAllocation(of: UniChar.self, capacity: 32) { buffer in
+            var length = 0
+            let status = UCKeyTranslate(
+                layout,
+                stroke.key.rawValue,
+                UInt16(display ? kUCKeyActionDisplay : kUCKeyActionDown),
+                UInt32(flags >> 8),
+                keyboardType,
+                display ? OptionBits(kUCKeyTranslateNoDeadKeysMask) : 0,
+                &state,
+                buffer.count,
+                &length,
+                buffer.baseAddress
+            )
+            guard status == noErr, let address = buffer.baseAddress else { return nil }
+            let text = String(utf16CodeUnits: address, count: length)
+            guard
+                !text.unicodeScalars.contains(where: { $0.properties.generalCategory == .control })
+            else { return nil }
+            return Self(text: text, state: state)
         }
     }
 }

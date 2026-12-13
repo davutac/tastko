@@ -1,24 +1,14 @@
-import Foundation
-
-// MARK: - KeyRepeatTiming
-nonisolated struct KeyRepeatTiming: Sendable {
-    var delay: Duration = .milliseconds(350)
-    var interval: Duration = .milliseconds(60)
-}
+import AppKit
+import Observation
 
 // MARK: - KeyInputController
-/// Turns on-screen key presses into keyboard output.
-///
-/// Views report pointer input; the controller resolves the key, decides between a
-/// tap and a held press, repeats held keys, and plays key sounds. Keyboard output
-/// itself goes through `KeyboardService`.
-///
-/// With swipe typing, a letter press waits for its release: a tap types its letter then, and
-/// a press the pointer drags through a word's letters types the word instead. Letters don't
-/// repeat while held then.
+/// Pointer, VoiceOver and function-row buttons share the same activation and release path.
+/// A press owns the key codes it started, even if a modifier changes the visible layout.
+@Observable
 @MainActor
 final class KeyInputController {
     static let shared = KeyInputController(
+        writing: .system,
         swipe: .shared,
         swipeContext: { TextPredictionService.shared.swipeContext() },
         insertSwipedWord: {
@@ -30,26 +20,36 @@ final class KeyInputController {
     private let languages: KeyboardLanguageService
     private let sounds: SoundService
     private let toggleFunctionToolbar: @MainActor () -> Void
-    private let timing: KeyRepeatTiming
+    private let panelCommand: @MainActor (PanelCommand) -> Void
+    private let timing: KeyRepeatTiming?
+    private let pointerOptions: () -> KeyPointerOptions
+    private let uptime: () -> TimeInterval
+    private let writing: KeyboardWritingAssistance?
     private let swipe: SwipeTypingController?
     private let swipeContext: () -> PredictionContext?
     private let insertSwipedWord: (String, [String], PredictionContext) -> Bool
-    private var holds: [PanelEditorButton.ID: Hold] = [:]
-    /// Where each press went down, reported just before the press itself.
-    private var pointerOrigins: [PanelEditorButton.ID: (point: CGPoint, time: TimeInterval)] = [:]
-    /// Letter presses waiting for their release, which may turn out to be swipes.
-    private var deferredTaps: [PanelEditorButton.ID: DeferredTap] = [:]
-    /// A swiped word went in without the field's text to space it by: the next one does,
-    /// unless another key came between.
-    private var swipedWordNeedsSpace = false
+
+    private var stickySessions: [String: UUID] = [:]
+    @ObservationIgnored private var holds: [String: Hold] = [:]
+    @ObservationIgnored private var pointerOrigins:
+        [String: (point: CGPoint, time: TimeInterval, clickCount: Int)] = [:]
+    @ObservationIgnored private var deferredTaps: [String: DeferredTap] = [:]
+    @ObservationIgnored private var lastLatch: (id: String, time: TimeInterval, session: UUID)?
+    @ObservationIgnored private var swipedWordNeedsSpace = false
 
     // MARK: - Hold
     private struct Hold {
+        enum Output {
+            case key(KeyPress)
+            case modifier(KeyPress)
+            case macro(KeyboardMacroPress)
+            case text(String)
+        }
+
         let button: PanelEditorButton
         let trigger: KeyActionTrigger
-        /// Latched modifiers when the press began; the press consumed them.
         let latchedModifiers: Set<ModifierKey>
-        var press: KeyPress?
+        let output: Output
         var repeatTask: Task<Void, Never>?
     }
 
@@ -59,6 +59,11 @@ final class KeyInputController {
         let trigger: KeyActionTrigger
         let action: KeyAction
         let latchedModifiers: Set<ModifierKey>
+        let session: UUID
+        let tracksSwipe: Bool
+        let requiresInside: Bool
+        let clickCount: Int?
+        var holdTask: Task<Void, Never>?
     }
 
     // MARK: - Initialization
@@ -66,28 +71,40 @@ final class KeyInputController {
         keyboard: KeyboardService? = nil,
         languages: KeyboardLanguageService? = nil,
         sounds: SoundService? = nil,
-        timing: KeyRepeatTiming = KeyRepeatTiming(),
+        timing: KeyRepeatTiming? = nil,
+        pointerOptions: @escaping () -> KeyPointerOptions = { .current },
+        uptime: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime },
+        writing: KeyboardWritingAssistance? = nil,
         swipe: SwipeTypingController? = nil,
         swipeContext: @escaping () -> PredictionContext? = { nil },
         insertSwipedWord: @escaping (String, [String], PredictionContext) -> Bool = { _, _, _ in
             false
         },
+        panelCommand: (@MainActor (PanelCommand) -> Void)? = nil,
         toggleFunctionToolbar: (@MainActor () -> Void)? = nil
     ) {
         self.keyboard = keyboard ?? .shared
         self.languages = languages ?? .shared
         self.sounds = sounds ?? .shared
         self.timing = timing
+        self.pointerOptions = pointerOptions
+        self.uptime = uptime
+        self.writing = writing
         self.swipe = swipe
         self.swipeContext = swipeContext
         self.insertSwipedWord = insertSwipedWord
+        self.panelCommand = panelCommand ?? { FloatingWindowController.shared.perform($0) }
         self.toggleFunctionToolbar =
             toggleFunctionToolbar ?? { FloatingWindowController.shared.toggleFunctionToolbar() }
     }
 
+    // MARK: - Cleanup
+    isolated deinit {
+        for tap in deferredTaps.values { tap.holdTask?.cancel() }
+        for id in Array(holds.keys) { endHold(id) }
+    }
+
     // MARK: - Resolution
-    /// Resolves a button against the current keyboard state. Views read this in
-    /// `body`, so it tracks every observable input it depends on.
     func resolve(
         _ button: PanelEditorButton,
         latchedModifiers: Set<ModifierKey>? = nil
@@ -104,111 +121,126 @@ final class KeyInputController {
         )
     }
 
-    /// Whether the button shows as engaged: a latched or held modifier, or Caps Lock.
+    // MARK: - Key Selection
     func isEngaged(_ button: PanelEditorButton) -> Bool {
         switch button.primaryAction {
         case .keyStroke(let stroke) where stroke.key == .capsLock:
             keyboard.isCapsLockEnabled
         case .modifier(let modifier):
-            keyboard.effectiveModifiers.contains(modifier)
+            keyboard.effectiveModifiers.flags.contains(modifier.modifiers)
         default:
-            false
+            isSticky(button)
         }
     }
 
-    // MARK: - Panel Keys
-    /// Starts a pointer press. Repeatable keys stay down until `release(_:)`; a letter that
-    /// may become a swipe types on `release(_:)` instead.
-    func press(_ button: PanelEditorButton, with trigger: KeyActionTrigger) {
-        endHold(button)
-        deferredTaps[button.id] = nil
-        sounds.play(.keyPress)
-        let latchedModifiers = keyboard.latchedModifiers
-        let action = resolve(button).action(for: trigger)
+    // MARK: - Modifier Lock
+    func isLocked(_ button: PanelEditorButton) -> Bool {
+        guard case .modifier(let modifier) = button.primaryAction else { return false }
+        return keyboard.lockedModifiers.flags.contains(modifier.modifiers)
+    }
+
+    // MARK: - Accessibility Lock Action
+    func toggleLock(_ button: PanelEditorButton) {
+        guard button.pressBehavior == .oneShot, case .modifier(let modifier) = button.primaryAction
+        else { return }
+        lastLatch = nil
+        _ = try? keyboard.toggleLock(modifier)
+    }
+
+    // MARK: - Repeating Selection
+    private func isSticky(_ button: PanelEditorButton) -> Bool {
+        button.pressBehavior == .sticky && stickySessions[button.id] == keyboard.inputSession
+    }
+
+    // MARK: - Pointer Press
+    func press(_ button: PanelEditorButton, with mouseButton: KeyActionTrigger) {
         let origin = pointerOrigins.removeValue(forKey: button.id)
-        if let swipe, let origin,
-            swipe.begin(buttonID: button.id, action: action, at: origin.point, time: origin.time)
-        {
+        let options = pointerOptions()
+        guard let trigger = mouseButton == .rightClick ? options.rightClick : .leftClick
+        else { return }
+        let action = resolve(button).action(for: trigger)
+        guard !action.isNone else { return }
+        let tracksSwipe: Bool
+        if let swipe, let origin, button.pressBehavior != .sticky {
+            tracksSwipe = swipe.begin(
+                buttonID: button.id,
+                action: action,
+                at: origin.point,
+                time: origin.time
+            )
+        }
+        else {
+            tracksSwipe = false
+        }
+        if tracksSwipe || options.enterOnRelease {
+            deferredTaps[button.id]?.holdTask?.cancel()
             deferredTaps[button.id] = DeferredTap(
                 button: button,
                 trigger: trigger,
                 action: action,
-                latchedModifiers: latchedModifiers
+                latchedModifiers: keyboard.latchedModifiers,
+                session: keyboard.inputSession,
+                tracksSwipe: tracksSwipe,
+                requiresInside: options.enterOnRelease,
+                clickCount: origin?.clickCount
             )
-            return
-        }
-        swipedWordNeedsSpace = false
-        guard action.isRepeatable else {
-            perform(action, behavior: button.pressBehavior)
-            return
-        }
-        var hold = Hold(button: button, trigger: trigger, latchedModifiers: latchedModifiers)
-        switch action {
-        case .keyStroke(let stroke):
-            guard let press = try? keyboard.beginPress(stroke) else { return }
-            hold.press = press
-            let pressedHold = hold
-            hold.repeatTask = repeatTask { [weak self] in
-                guard let self else { return }
-                try keyboard.repeatPress(press, modifiers: currentModifiers(of: pressedHold))
+            if tracksSwipe, !options.enterOnRelease, let timing = timing ?? .current {
+                scheduleStationaryHold(button.id, delay: timing.delay)
             }
-        case .text(let text):
-            // Text keys insert Unicode text instead of holding a physical key code.
-            _ = try? keyboard.type(text)
-            hold.repeatTask = repeatTask { [weak self] in _ = try? self?.keyboard.type(text) }
-        default:
             return
         }
-        holds[button.id] = hold
+        sounds.play(.keyPress)
+        start(button, trigger: trigger, action: action, hold: true, clickCount: origin?.clickCount)
     }
 
-    /// Ends a pointer press inside its key: a held key is released, and a letter waiting for
-    /// its release types.
+    // MARK: - Release
     func release(_ button: PanelEditorButton) {
-        if let tap = deferredTaps.removeValue(forKey: button.id) {
-            swipe?.cancel()
+        if let tap = removeDeferredTap(button.id) {
+            if tap.tracksSwipe { swipe?.cancel() }
             type(tap)
             return
         }
-        endHold(button)
+        if !isSticky(button) { endHold(button.id) }
     }
 
-    /// Ends a pointer press without typing: dragged off its key, or interrupted.
+    // MARK: - Cancellation
     func cancel(_ button: PanelEditorButton) {
         pointerOrigins[button.id] = nil
-        if deferredTaps.removeValue(forKey: button.id) != nil {
-            swipe?.cancel()
-        }
-        endHold(button)
+        if removeDeferredTap(button.id)?.tracksSwipe == true { swipe?.cancel() }
+        endHold(button.id)
     }
 
     // MARK: - Pointer Positions
-    /// Where a press goes down (panel coordinates) and when, reported before `press`.
-    func pointerDown(_ button: PanelEditorButton, at point: CGPoint, time: TimeInterval) {
-        pointerOrigins[button.id] = (point, time)
+    func pointerDown(
+        _ button: PanelEditorButton,
+        at point: CGPoint,
+        time: TimeInterval,
+        clickCount: Int = 1
+    ) {
+        pointerOrigins[button.id] = (point, time, clickCount)
     }
 
-    /// The pointer moved during `button`'s press. A letter press waiting for its release
-    /// follows the pointer past its key, and becomes a swipe once it travels a key's pitch.
     func pointerMoved(
         _ button: PanelEditorButton,
         to point: CGPoint,
         time: TimeInterval
     ) -> KeyPointerDisposition {
-        guard deferredTaps[button.id] != nil, let swipe else { return .standard }
-        return swipe.move(buttonID: button.id, to: point, time: time) ? .swiping : .tracking
+        guard deferredTaps[button.id]?.tracksSwipe == true, let swipe else { return .standard }
+        let swiping = swipe.move(buttonID: button.id, to: point, time: time)
+        if swiping || !button.frame.contains(point) {
+            deferredTaps[button.id]?.holdTask?.cancel()
+        }
+        return swiping ? .swiping : .tracking
     }
 
-    /// A letter press that followed the pointer was released at `point`: a swipe types its
-    /// word, and a press that never travelled a key's pitch types its letter wherever it was
-    /// released, as the letter typed on press before swipe typing.
+    // MARK: - Swipe Completion
     func pointerUp(
         _ button: PanelEditorButton,
         at point: CGPoint,
         time: TimeInterval,
         inside: Bool
     ) {
-        guard let tap = deferredTaps.removeValue(forKey: button.id), let swipe else {
+        guard let tap = removeDeferredTap(button.id) else {
             if inside {
                 release(button)
             }
@@ -217,30 +249,72 @@ final class KeyInputController {
             }
             return
         }
-        guard swipe.isSwiping(button.id) else {
-            swipe.cancel()
-            type(tap)
+        guard tap.session == keyboard.inputSession else {
+            if tap.tracksSwipe { swipe?.cancel() }
+            return
+        }
+        guard tap.tracksSwipe, let swipe, swipe.isSwiping(button.id) else {
+            if tap.tracksSwipe { swipe?.cancel() }
+            if inside || !tap.requiresInside { type(tap) }
             return
         }
         let context = swipeContext()
         let previous = context.flatMap { SwipeVocabulary.previousWord(before: $0.input.context) }
         switch swipe.finish(buttonID: button.id, at: point, time: time, previous: previous) {
         case .notSwiped, .tap:
-            type(tap)
+            if inside || !tap.requiresInside { type(tap) }
         case .words(let words):
+            lastLatch = nil
+            sounds.play(.keyPress)
             typeSwipedWord(words.map { cased($0, for: tap) }, context: context)
-            if tap.latchedModifiers.contains(where: { $0.modifiers.contains(.shift) }) {
-                keyboard.releaseLatchedModifiers()
-            }
+            if tap.latchedModifiers.flags.contains(.shift) { keyboard.releaseLatchedModifiers() }
         case .nothing:
             break
         }
     }
 
-    // MARK: - Deferred Letters
+    // MARK: - Stationary Letter Hold
+    /// Let a drag take priority until the repeat delay elapses. A stationary
+    /// press then becomes a regular held key and cannot also insert a swipe.
+    private func scheduleStationaryHold(_ id: String, delay: Duration) {
+        deferredTaps[id]?.holdTask = Task { [weak self] in
+            try? await Task.sleep(for: delay)
+            guard !Task.isCancelled, let self, let tap = deferredTaps[id],
+                tap.session == keyboard.inputSession, swipe?.isTracking(id) == true,
+                swipe?.isSwiping(id) == false
+            else { return }
+            deferredTaps[id] = nil
+            swipe?.cancel()
+            sounds.play(.keyPress)
+            start(
+                tap.button,
+                trigger: tap.trigger,
+                action: tap.action,
+                hold: true,
+                delayElapsed: true
+            )
+        }
+    }
+
+    // MARK: - Pending Press Cleanup
+    private func removeDeferredTap(_ id: String) -> DeferredTap? {
+        let tap = deferredTaps.removeValue(forKey: id)
+        tap?.holdTask?.cancel()
+        return tap
+    }
+
+    // MARK: - Deferred Taps
     private func type(_ tap: DeferredTap) {
-        swipedWordNeedsSpace = false
-        perform(tap.action, behavior: tap.button.pressBehavior)
+        guard tap.session == keyboard.inputSession else { return }
+        sounds.play(.keyPress)
+        let action = tap.requiresInside ? resolve(tap.button).action(for: tap.trigger) : tap.action
+        start(
+            tap.button,
+            trigger: tap.trigger,
+            action: action,
+            hold: false,
+            clickCount: tap.clickCount
+        )
     }
 
     /// Inserts a swiped word, spaced by the field's text when it can be read; else after a
@@ -269,110 +343,197 @@ final class KeyInputController {
         return shifted ? word.prefix(1).uppercased() + word.dropFirst() : word
     }
 
-    // MARK: - Holds
-    /// Releases a held key, if the button holds one.
-    private func endHold(_ button: PanelEditorButton) {
-        guard var hold = holds[button.id] else { return }
-        hold.repeatTask?.cancel()
-        hold.repeatTask = nil
-        if let press = hold.press {
-            do { try keyboard.endPress(press, modifiers: currentModifiers(of: hold)) }
-            catch {
-                // Keep the press so a later release can retry the key up.
-                holds[button.id] = hold
+    // MARK: - Accessibility
+    func activate(_ button: PanelEditorButton, with trigger: KeyActionTrigger) {
+        start(button, trigger: trigger, action: resolve(button).action(for: trigger), hold: false)
+    }
+
+    // MARK: - Dwell Selection
+    func dwell(_ button: PanelEditorButton) {
+        guard !keyboard.isScreenLocked else { return }
+        sounds.play(.keyPress)
+        activate(button, with: .leftClick)
+    }
+
+    // MARK: - Activation
+    private func start(
+        _ button: PanelEditorButton,
+        trigger: KeyActionTrigger,
+        action: KeyAction,
+        hold: Bool,
+        clickCount: Int? = nil,
+        delayElapsed: Bool = false
+    ) {
+        swipedWordNeedsSpace = false
+        if isSticky(button) {
+            endHold(button.id)
+            return
+        }
+        endHold(button.id)
+        guard holds[button.id] == nil else { return }
+        let behavior = button.pressBehavior
+        if case .modifier(let modifier) = action, behavior == .oneShot {
+            select(modifier, on: button.id, clickCount: clickCount)
+            return
+        }
+        lastLatch = nil
+        let sticky = behavior == .sticky && !keyboard.isScreenLocked
+        let keepDown = hold || sticky
+        let latched = keyboard.latchedModifiers
+        let output: Hold.Output
+        do {
+            switch action {
+            case .none:
+                return
+            case .modifier(let modifier):
+                guard behavior == .momentary, keepDown else {
+                    try keyboard.tapModifier(modifier)
+                    return
+                }
+                output = .modifier(try keyboard.beginModifier(modifier))
+            case .keyStroke(var stroke):
+                if let writing, behavior == .pressAndRelease, trigger == .leftClick,
+                    case .keyStroke(let original) = button.primaryAction,
+                    original.modifiers.isEmpty, KeyboardLayoutTranslator.isPrintable(stroke.key)
+                {
+                    stroke = try writing.prepare(
+                        stroke,
+                        keyboard: keyboard,
+                        labels: languages.keyLabels,
+                        language: languages.selectedLanguage?.languageCodes.first
+                            ?? Locale.current.identifier
+                    )
+                }
+                guard keepDown, stroke.key != .capsLock else {
+                    try keyboard.tap(stroke)
+                    return
+                }
+                output = .key(try keyboard.beginPress(stroke))
+            case .macro(let steps):
+                let group = try keyboard.beginMacro(steps)
+                output = .macro(group)
+            case .text(let text):
+                try keyboard.type(text)
+                guard keepDown else { return }
+                output = .text(text)
+            case .system(let control):
+                output = .key(try keyboard.beginSystemControl(control))
+            case .cycleKeyboardLanguage:
+                languages.selectNextLanguage()
+                return
+            case .toggleFunctionToolbar:
+                if !keyboard.isScreenLocked { toggleFunctionToolbar() }
+                return
+            case .panel(let command):
+                if !keyboard.isScreenLocked { panelCommand(command) }
                 return
             }
         }
-        holds[button.id] = nil
+        catch {
+            // KeyboardService records the delivery failure for the status view.
+            return
+        }
+
+        holds[button.id] = Hold(
+            button: button,
+            trigger: trigger,
+            latchedModifiers: latched,
+            output: output
+        )
+        guard keepDown else {
+            endHold(button.id)
+            return
+        }
+        if sticky { stickySessions[button.id] = keyboard.inputSession }
+        if action.isRepeatable {
+            holds[button.id]?.repeatTask = repeatTask(for: button.id, delayElapsed: delayElapsed)
+        }
     }
 
-    /// Performs a key once without holding it, as an accessibility action does.
-    func activate(_ button: PanelEditorButton, with trigger: KeyActionTrigger) {
-        perform(resolve(button).action(for: trigger), behavior: button.pressBehavior)
+    // MARK: - One-Shot and Locked Modifiers
+    private func select(_ modifier: ModifierKey, on id: String, clickCount: Int?) {
+        let now = uptime()
+        // AppKit counts clicks at the event source, including the user's timing
+        // and movement thresholds. VoiceOver activations have no mouse event.
+        let promote =
+            lastLatch.map { previous in
+                guard previous.id == id, previous.session == keyboard.inputSession else {
+                    return false
+                }
+                if let clickCount { return clickCount == 2 }
+                return (0...NSEvent.doubleClickInterval).contains(now - previous.time)
+            } ?? false
+        lastLatch = nil
+        guard (try? keyboard.toggleLatch(modifier, lockIfLatched: promote)) != nil,
+            keyboard.latchedModifiers.contains(modifier)
+        else { return }
+        lastLatch = (id, now, keyboard.inputSession)
     }
 
-    // MARK: - Function Toolbar
-    func press(_ item: FunctionToolbarItem) {
-        sounds.play(.keyPress)
-        switch item.action {
-        case .key(let key):
-            _ = try? keyboard.tap(KeyStroke(key, modifiers: keyboard.modifierFlags))
-        case .system(let control):
-            let inputSession = keyboard.inputSession
-            Task {
-                guard keyboard.inputSession == inputSession else { return }
-                _ = try? await keyboard.perform(control)
+    // MARK: - Held Key Flags
+    /// Re-evaluate the live flags without changing the virtual key that went down.
+    private func currentModifiers(of hold: Hold) -> KeyModifiers? {
+        let key = resolve(hold.button, latchedModifiers: hold.latchedModifiers)
+        guard case .keyStroke(let stroke) = key.action(for: hold.trigger) else { return nil }
+        return stroke.modifiers
+    }
+
+    // MARK: - Held Key Release
+    private func endHold(_ id: String) {
+        guard let hold = holds[id] else { return }
+        hold.repeatTask?.cancel()
+        do {
+            switch hold.output {
+            case .key(let press):
+                try keyboard.endPress(press, modifiers: currentModifiers(of: hold))
+            case .modifier(let press):
+                try keyboard.endPress(press)
+            case .macro(let group):
+                try keyboard.endMacro(group)
+            case .text:
+                break
             }
         }
-    }
-
-    // MARK: - Actions
-    private func perform(_ action: KeyAction, behavior: KeyPressBehavior) {
-        switch action {
-        case .none:
-            break
-        case .text(let text):
-            _ = try? keyboard.type(text)
-        case .keyStroke(let stroke):
-            _ = try? keyboard.tap(stroke)
-        case .modifier(let modifier) where behavior == .oneShot:
-            _ = try? keyboard.toggleLatch(modifier)
-        case .modifier(let modifier):
-            _ = try? keyboard.tapModifier(modifier)
-        case .cycleKeyboardLanguage:
-            languages.selectNextLanguage()
-        case .toggleFunctionToolbar:
-            toggleFunctionToolbar()
+        catch {
+            // The service remembers which releases succeeded. Retry the rest on cleanup.
+            return
         }
+        holds[id] = nil
+        if stickySessions[id] != nil { stickySessions[id] = nil }
     }
 
     // MARK: - Key Repeat
-    /// Repeats a step after the initial delay until cancelled, a step fails, or the
-    /// input session changes.
-    private func repeatTask(_ step: @escaping @MainActor () throws -> Void) -> Task<Void, Never> {
-        let inputSession = keyboard.inputSession
-        return Task { [weak self, timing] in
-            try? await Task.sleep(for: timing.delay)
-            while !Task.isCancelled, let self, keyboard.inputSession == inputSession {
-                sounds.play(.keyPress)
-                do { try step() }
-                catch { return }
+    private func repeatTask(for id: String, delayElapsed: Bool) -> Task<Void, Never>? {
+        guard let timing = timing ?? .current else { return nil }
+        let session = keyboard.inputSession
+        return Task { [weak self] in
+            try? await Task.sleep(for: delayElapsed ? timing.interval : timing.delay)
+            while !Task.isCancelled, self?.repeatStep(id, session: session) == true {
                 try? await Task.sleep(for: timing.interval)
             }
         }
     }
 
-    /// Flags for a held key under the current physical modifiers and Caps Lock.
-    private func currentModifiers(of hold: Hold) -> KeyModifiers? {
-        let base = LanguageAwareKeyResolver.presentation(
-            title: hold.button.title,
-            secondaryTitle: hold.button.secondaryTitle ?? "",
-            leftClickAction: hold.button.primaryAction,
-            rightClickAction: hold.button.secondaryAction,
-            languageContext: KeyboardLanguageContext(language: languages.selectedLanguage)
-        )
-        let secondaryAction: KeyAction
-        if case .keyStroke(let stroke) = base.leftClickAction,
-            stroke.modifiers.isEmpty, KeyboardLayoutTranslator.isPrintable(stroke.key)
-        {
-            let shifted = KeyAction.keyStroke(KeyStroke(stroke.key, modifiers: [.shift]))
-            secondaryAction =
-                (base.rightClickAction.isNone || base.rightClickAction == shifted)
-                ? shifted : base.rightClickAction
+    // MARK: - Repeat Delivery
+    private func repeatStep(_ id: String, session: UUID) -> Bool {
+        guard session == keyboard.inputSession, let hold = holds[id] else { return false }
+        do {
+            switch hold.output {
+            case .key(let press):
+                try keyboard.repeatPress(press, modifiers: currentModifiers(of: hold))
+            case .macro(let group):
+                try keyboard.repeatMacro(group)
+            case .text(let text):
+                try keyboard.type(text)
+            case .modifier:
+                return false
+            }
+            sounds.play(.keyPress)
+            return true
         }
-        else {
-            secondaryAction = base.rightClickAction
+        catch {
+            endHold(id)
+            return false
         }
-        let resolved = KeyActionResolver.action(
-            for: hold.trigger,
-            primaryAction: base.leftClickAction,
-            secondaryAction: secondaryAction,
-            latchedModifiers: hold.latchedModifiers,
-            physicalModifiers: keyboard.heldModifiers,
-            isCapsLockEnabled: keyboard.isCapsLockEnabled,
-            primaryTitle: base.title
-        )
-        guard case .keyStroke(let stroke) = resolved else { return nil }
-        return stroke.modifiers
     }
 }

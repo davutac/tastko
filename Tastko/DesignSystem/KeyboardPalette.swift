@@ -15,6 +15,7 @@ nonisolated struct KeyboardPalette: Equatable, Sendable {
     var active: Color
     var deadKey: Color
     var error: Color
+    var returnFill: Color?
     /// Draws key borders in every style, as Increase Contrast does.
     var emphasizesBorders = false
 
@@ -33,8 +34,27 @@ nonisolated struct KeyboardPalette: Equatable, Sendable {
             border: Color("KeyboardBorder"),
             active: Color("KeyboardActive"),
             deadKey: .orange,
-            error: Color("KeyboardError")
+            error: Color("KeyboardError"),
+            returnFill: Color("KeyboardReturnFill")
         )
+    }
+
+    // MARK: - Key Colors
+    func fill(for role: KeycapRole) -> Color {
+        switch role {
+        case .typing:
+            keyFill
+        case .control:
+            emphasizesBorders
+                ? keyFill : keyFill.mix(with: chassis, by: colorScheme == .dark ? 0.48 : 0.65)
+        case .returnKey:
+            returnFill ?? label
+        }
+    }
+
+    // MARK: - Key Labels
+    func label(for role: KeycapRole) -> Color {
+        role == .returnKey ? keyFill : label
     }
 
     // MARK: - Imported Key Colors

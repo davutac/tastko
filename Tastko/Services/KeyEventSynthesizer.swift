@@ -16,27 +16,26 @@ final class KeyEventSynthesizer {
     /// Observed separately from `modifiers.pressed` and guarded for equality so normal
     /// keystrokes never invalidate the keyboard view hierarchy.
     private(set) var latchedModifiers: Set<ModifierKey> = []
-    private(set) var isFunctionHeld = false
+    private(set) var lockedModifiers: Set<ModifierKey> = []
+    private(set) var heldModifiers: Set<ModifierKey> = []
 
     @ObservationIgnored private var presses: [KeyPress: HeldPress] = [:]
+    @ObservationIgnored private var pressOrder: [KeyPress] = []
     @ObservationIgnored private let poster: any KeyboardEventPosting
     @ObservationIgnored private let physicalFlags: () -> KeyModifiers
 
+    // MARK: - Observable State
     private func syncObservableModifiers() {
-        if modifiers.latched.isEmpty {
-            if !latchedModifiers.isEmpty { latchedModifiers = [] }
-        }
-        else {
-            let next = Set(modifiers.latched)
-            if latchedModifiers != next { latchedModifiers = next }
-        }
-        if isFunctionHeld != modifiers.isFunctionHeld {
-            isFunctionHeld = modifiers.isFunctionHeld
-        }
+        let latched = Set(modifiers.latched)
+        let locked = Set(modifiers.locked)
+        let held = Set(modifiers.pressed).subtracting(latched)
+        if latchedModifiers != latched { latchedModifiers = latched }
+        if lockedModifiers != locked { lockedModifiers = locked }
+        if heldModifiers != held { heldModifiers = held }
     }
 
     // MARK: - HeldPress
-    private struct HeldPress {
+    private nonisolated struct HeldPress {
         let stroke: KeyStroke
         /// Modifier keys pressed for this key, released after its key up.
         let modifiers: [ModifierKey]
@@ -46,7 +45,22 @@ final class KeyEventSynthesizer {
 
     var hasPresses: Bool { !presses.isEmpty }
 
+    /// Locks and explicit momentary keys apply outside Tastko. A shortcut's temporary
+    /// modifiers belong only to the shortcut.
+    var externalHeldFlags: KeyModifiers {
+        presses.values.reduce(modifiers.locked.flags) { flags, held in
+            guard held.stroke.key.modifierKey != nil else { return flags }
+            return flags.union(held.modifiers.flags)
+        }
+    }
+
+    // MARK: - Ownership
     func isHolding(_ press: KeyPress) -> Bool { presses[press] != nil }
+
+    // MARK: - Shared Modifier Ownership
+    private func isInUse(_ modifier: ModifierKey, excluding press: KeyPress? = nil) -> Bool {
+        presses.contains { id, held in id != press && held.modifiers.contains(modifier) }
+    }
 
     // MARK: - Initialization
     init(poster: any KeyboardEventPosting, physicalFlags: @escaping () -> KeyModifiers) {
@@ -75,6 +89,28 @@ final class KeyEventSynthesizer {
     }
 
     // MARK: - Held Keys
+    /// A Panel Editor modifier with “Do not lock” is down only while the pointer is down.
+    func beginModifier(_ modifier: ModifierKey) throws -> KeyPress {
+        let press = KeyPress()
+        var owned: [ModifierKey] = []
+        if modifiers.selectedKey(for: modifier) == nil {
+            try self.press(modifier)
+            // Both sides share a flag. Subsequent momentary presses must keep
+            // the side that actually went down until the last owner releases it.
+            if let active = modifiers.pressed.first(where: { $0.modifiers == modifier.modifiers }) {
+                owned = [active]
+            }
+        }
+        presses[press] = HeldPress(
+            stroke: KeyStroke(modifier.key),
+            modifiers: owned,
+            initialHeldFlags: [],
+            isKeyDown: false
+        )
+        pressOrder.append(press)
+        return press
+    }
+
     func beginPress(_ stroke: KeyStroke) throws -> KeyPress {
         let owned = try pressModifiers(for: stroke)
         do {
@@ -90,6 +126,7 @@ final class KeyEventSynthesizer {
             modifiers: owned,
             initialHeldFlags: modifiers.heldFlags(physical: physicalFlags())
         )
+        pressOrder.append(press)
         return press
     }
 
@@ -114,12 +151,13 @@ final class KeyEventSynthesizer {
             )
             presses[press]?.isKeyDown = false
         }
-        try release(held.modifiers)
+        try release(held.modifiers, excluding: press)
         presses[press] = nil
+        pressOrder.removeAll { $0 == press }
     }
 
     func endAllPresses() throws {
-        try forEachCollectingFirstError(Array(presses.keys)) { try endPress($0, modifiers: nil) }
+        try forEachCollectingFirstError(pressOrder) { try endPress($0, modifiers: nil) }
     }
 
     // MARK: - Held-Key Flags
@@ -131,15 +169,32 @@ final class KeyEventSynthesizer {
             .union(modifiers.heldFlags(physical: physicalFlags()).subtracting(suppressed))
     }
 
-    // MARK: - Latches
-    func toggleLatch(_ modifier: ModifierKey) throws {
-        if modifiers.latched.contains(modifier) {
-            try release(modifier)
-            modifiers.unlatch(modifier)
+    // MARK: - Modifier Selection
+    /// A second activation of the same key within the double-click interval locks it.
+    /// Promoting a latch does not synthesize a second key down.
+    func toggleLatch(_ modifier: ModifierKey, lockIfLatched: Bool) throws {
+        if let selected = modifiers.selectedKey(for: modifier) {
+            if lockIfLatched, modifiers.latched.contains(selected) {
+                modifiers.lock(selected)
+            }
+            else {
+                try release(selected)
+            }
         }
-        else {
+        else if !modifiers.isEngaged(modifier, physical: physicalFlags()) {
             try press(modifier)
             modifiers.latch(modifier)
+        }
+    }
+
+    // MARK: - Explicit Lock
+    func toggleLock(_ modifier: ModifierKey) throws {
+        if let selected = modifiers.selectedKey(for: modifier) {
+            try toggleLatch(selected, lockIfLatched: true)
+        }
+        else if !modifiers.isEngaged(modifier, physical: physicalFlags()) {
+            try press(modifier)
+            modifiers.lock(modifier)
         }
     }
 
@@ -150,26 +205,18 @@ final class KeyEventSynthesizer {
         if !wasPressed { try release(modifier) }
     }
 
-    /// Releases every modifier key Tastko pressed and clears the latches, continuing
-    /// past failures so one stuck key cannot keep the others down.
-    func releaseModifiers() throws {
+    // MARK: - Cleanup
+    /// Text and system actions consume latches. A session boundary also releases locks.
+    func releaseModifiers(includingLocks: Bool = false) throws {
         defer {
             if !modifiers.latched.isEmpty { _ = modifiers.takeLatched() }
         }
         guard !modifiers.pressed.isEmpty else { return }
-        try forEachCollectingFirstError(modifiers.pressed.reversed(), release)
-    }
-
-    // MARK: - Fn
-    /// Holds Fn down. Does nothing while Fn is already held, physically or by Tastko.
-    func pressFunction() throws {
-        guard !modifiers.isFunctionHeld, !physicalFlags().contains(.function) else { return }
-        try post(.function, keyDown: true, committing: modifiers.holdingFunction(true))
-    }
-
-    func releaseFunction() throws {
-        guard modifiers.isFunctionHeld else { return }
-        try post(.function, keyDown: false, committing: modifiers.holdingFunction(false))
+        let releaseOrder = modifiers.pressed.reversed().filter {
+            !modifiers.locked.contains($0) && !isInUse($0)
+        }
+        let locks = includingLocks ? Array(modifiers.locked.reversed()) : []
+        try forEachCollectingFirstError(releaseOrder + locks, release)
     }
 
     // MARK: - Caps Lock
@@ -188,17 +235,21 @@ final class KeyEventSynthesizer {
     /// released. Command, Control, and Option flags without a held key get a real
     /// key press, because hotkey handlers ignore a key event that only carries flags.
     private func pressModifiers(for stroke: KeyStroke) throws -> [ModifierKey] {
-        let claimed =
-            modifiers.latched.isEmpty
-            ? []
-            : modifiers.takeLatched().filter {
-                stroke.modifiers.isSuperset(of: $0.modifiers)
-            }
-        if !modifiers.pressed.isEmpty {
-            for modifier in modifiers.pressed.reversed() where !claimed.contains(modifier) {
-                try release(modifier)
+        // A held macro can have several keys sharing one modifier. Each owner
+        // keeps it down until the last matching key up, independent of up order.
+        var claimed: [ModifierKey] = []
+        for modifier in modifiers.pressed where !modifiers.locked.contains(modifier) {
+            if stroke.modifiers.isSuperset(of: modifier.modifiers) {
+                claimed.append(modifier)
             }
         }
+        for modifier in modifiers.pressed.reversed()
+        where !claimed.contains(modifier) && !modifiers.locked.contains(modifier)
+            && !isInUse(modifier)
+        {
+            try release(modifier)
+        }
+        if !modifiers.latched.isEmpty { _ = modifiers.takeLatched() }
         let chord = chordModifiers(for: stroke, claimed: claimed)
         guard !claimed.isEmpty || !chord.isEmpty else { return [] }
         let owned = claimed + chord
@@ -232,12 +283,15 @@ final class KeyEventSynthesizer {
         try post(modifier.key, keyDown: false, committing: modifiers.releasing(modifier))
     }
 
-    private func release(_ owned: [ModifierKey]) throws {
-        for modifier in owned.reversed() { try release(modifier) }
+    // MARK: - Chord Release
+    private func release(_ owned: [ModifierKey], excluding press: KeyPress? = nil) throws {
+        for modifier in owned.reversed() where !isInUse(modifier, excluding: press) {
+            try release(modifier)
+        }
     }
 
     private func releaseBestEffort(_ owned: [ModifierKey]) {
-        for modifier in owned.reversed() { try? release(modifier) }
+        for modifier in owned.reversed() where !isInUse(modifier) { try? release(modifier) }
     }
 
     /// Posts a modifier event with the next state's flags, then commits that state.

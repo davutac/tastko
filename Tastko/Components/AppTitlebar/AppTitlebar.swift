@@ -4,6 +4,7 @@ import SwiftUI
 struct AppTitlebar<TitleContent: View>: View {
     @Environment(\.floatingWindowController) private var floatingWindowController
     @Environment(\.keyboardPalette) private var palette
+    @Environment(\.windowDimensions) private var windowDimensions
     let close: () -> Void
     let minimize: () -> Void
     let titleContent: TitleContent
@@ -21,16 +22,23 @@ struct AppTitlebar<TitleContent: View>: View {
 
     // MARK: - Body
     var body: some View {
-        ZStack {
-            HStack(spacing: KeyboardDesign.Metrics.rowSpacing) {
-                HStack(spacing: 2) {
-                    AppTitlebarWindowButton(kind: .close, action: close)
-                    AppTitlebarWindowButton(kind: .minimize, action: minimize)
-                }
-                .disabled(floatingWindowController.isScreenLocked)
+        let isCompact = windowDimensions.size.width < KeyboardDesign.Metrics.compactWidth
+        HStack(spacing: isCompact ? 2 : 4) {
+            HStack(spacing: 0) {
+                AppTitlebarWindowButton(kind: .close, action: close)
+                AppTitlebarWindowButton(kind: .minimize, action: minimize)
+            }
+            .buttonStyle(TitlebarButtonStyle(isWindowControl: true))
+            .disabled(floatingWindowController.isScreenLocked)
+            .frame(maxWidth: .infinity, alignment: .leading)
 
-                Spacer(minLength: 16)
+            titleContent
+                .buttonStyle(.plain)
+                .font(KeyboardDesign.Typography.title)
+                .foregroundStyle(palette.label)
+                .layoutPriority(1)
 
+            HStack(spacing: 0) {
                 #if DEBUG
                     KeyboardDebugWindowToggleButton()
                 #endif
@@ -39,16 +47,11 @@ struct AppTitlebar<TitleContent: View>: View {
                 SystemAccessibilityKeyboardButton()
                 AccessibilityStatusButton()
             }
-
-            titleContent
-                .font(KeyboardDesign.Typography.title)
-                .foregroundStyle(palette.label)
-                .padding(.horizontal, 112)
+            .buttonStyle(.titlebar)
+            .frame(maxWidth: .infinity, alignment: .trailing)
         }
-        .font(KeyboardDesign.Typography.toolbar)
-        .buttonStyle(.titlebar)
-        .padding(.leading, KeyboardDesign.Metrics.panelInset + KeyboardDesign.Metrics.keyInset)
-        .padding(.trailing, KeyboardDesign.Metrics.rowInset)
+        .controlSize(isCompact ? .small : .regular)
+        .padding(.horizontal, KeyboardDesign.Metrics.panelInset)
         .frame(height: AppConstants.titlebarHeight)
         .background {
             LinearGradient(
@@ -62,7 +65,6 @@ struct AppTitlebar<TitleContent: View>: View {
 
 // MARK: - AppTitlebarWindowButton
 private struct AppTitlebarWindowButton: View {
-    @Environment(\.isEnabled) private var isEnabled
     let kind: AppTitlebarWindowButtonKind
     let action: () -> Void
 
@@ -70,8 +72,6 @@ private struct AppTitlebarWindowButton: View {
     var body: some View {
         Button(kind.accessibilityLabel, systemImage: kind.symbolName, action: action)
             .labelStyle(.iconOnly)
-            .buttonStyle(SubtleIconButtonStyle())
-            .opacity(isEnabled ? 1 : 0.4)
             .accessibilityLabel(kind.accessibilityLabel)
             .help(kind.accessibilityLabel)
     }

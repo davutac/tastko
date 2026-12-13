@@ -18,6 +18,7 @@ enum TastkoMain {
         // Root must never enter the normal user app or read user profile files.
         guard getuid() != 0 else { exit(EXIT_FAILURE) }
         #if DEBUG
+            configureUITestPreferences()
             if arguments.contains("--ai-diagnostics") {
                 exit(await AIProviderDiagnostics.run(arguments: arguments))
             }
@@ -44,4 +45,29 @@ enum TastkoMain {
         }
         TastkoApp.main()
     }
+
+    #if DEBUG
+        // MARK: - Typed UI Test Preferences
+        /// Foundation stores launch arguments as strings. Defaults expects the
+        /// actual Bool and Double types. Keep these overrides process-local.
+        private static func configureUITestPreferences() {
+            guard
+                ProcessInfo.processInfo.environment["TASTKO_UI_TEST_SUITE"]?
+                    .hasPrefix("com.davutcaliskan.TastkoUITests.") == true
+            else { return }
+            let defaults = UserDefaults.standard
+            var arguments = defaults.volatileDomain(forName: UserDefaults.argumentDomain)
+            for key in [
+                "keyDwellEnabled", "swipeTypingEnabled", "pointerAutoHideEnabled",
+                "textPredictionEnabled",
+            ]
+            where arguments[key] != nil {
+                arguments[key] = defaults.bool(forKey: key)
+            }
+            if arguments["keyDwellDuration"] != nil {
+                arguments["keyDwellDuration"] = defaults.double(forKey: "keyDwellDuration")
+            }
+            defaults.setVolatileDomain(arguments, forName: UserDefaults.argumentDomain)
+        }
+    #endif
 }

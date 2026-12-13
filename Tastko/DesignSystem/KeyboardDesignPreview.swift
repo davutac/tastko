@@ -11,20 +11,23 @@ private struct KeyboardDesignPreview: View {
             Text(theme.name)
                 .font(KeyboardDesign.Typography.title)
             HStack(spacing: KeyboardDesign.Metrics.rowSpacing) {
-                ForEach(["morning", "afternoon", "evening"], id: \.self) { word in
-                    Button(word) {}
-                        .buttonStyle(.keycap)
+                ForEach(["morning", "more", "moreover"], id: \.self) { word in
+                    WordSuggestionKeycap(word: word, typedPrefix: "mor")
                 }
             }
+            .modifier(KeycapGroup())
             ForEach(KeycapStyle.allCases) { style in
                 HStack(spacing: 0) {
                     SampleKey("A")
-                    SampleKey("⇧", width: 1.5, isActive: true)
+                    SampleKey("⌘", width: 1.5, role: .control)
+                    SampleKey("⇧", width: 1.5, role: .control, isActive: true)
                     SampleKey("´", isDeadKey: true)
+                    SampleKey("↩", width: 1.5, role: .returnKey)
                     Text(style.title)
                         .font(.caption)
                         .padding(.leading, 8)
                 }
+                .modifier(KeycapGroup())
                 .environment(\.keycapStyle, style)
             }
         }

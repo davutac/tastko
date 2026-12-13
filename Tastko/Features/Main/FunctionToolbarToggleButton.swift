@@ -4,6 +4,7 @@ import SwiftUI
 struct FunctionToolbarToggleButton: View {
     @Environment(\.floatingWindowController) private var floatingWindowController
     @Environment(\.soundService) private var soundService
+    @Environment(\.controlSize) private var controlSize
 
     // MARK: - Body
     var body: some View {
@@ -11,10 +12,17 @@ struct FunctionToolbarToggleButton: View {
             soundService.play(.keyPress)
             floatingWindowController.toggleFunctionToolbar()
         } label: {
-            Image(
-                systemName: floatingWindowController.isFunctionToolbarVisible
-                    ? "chevron.up" : "chevron.down"
-            )
+            HStack(spacing: 5) {
+                if controlSize != .small {
+                    Text("fn")
+                        .font(KeyboardDesign.Typography.title)
+                }
+                Image(
+                    systemName: floatingWindowController.isFunctionToolbarVisible
+                        ? "chevron.up" : "chevron.down"
+                )
+                .imageScale(.small)
+            }
         }
         .help(label)
         .accessibilityLabel(label)

@@ -26,6 +26,7 @@ final class PhysicalKeyboardState {
         ModifierKey.allCases.map(\.key) + [.capsLock]
     @ObservationIgnored private var localMonitor: Any?
     @ObservationIgnored private var globalMonitor: Any?
+    @ObservationIgnored var onExternalInput: (() -> Void)?
     @ObservationIgnored private var workspaceObservers: [NSObjectProtocol] = []
     @ObservationIgnored private var controlDates: [SystemControl: Date] = [:]
     @ObservationIgnored private let readHardware: () -> PhysicalKeyboardSnapshot
@@ -102,6 +103,8 @@ final class PhysicalKeyboardState {
             ).isPressed(action)
         case .modifier(let modifier):
             return modifiers.contains(modifier)
+        case .system(let control):
+            return isPressed(control)
         default:
             return false
         }
@@ -114,12 +117,18 @@ final class PhysicalKeyboardState {
         case .key(let key):
             return keyPressFlags[key]?.isPressed == true
         case .system(let control):
-            if controlPressFlags[control]?.isPressed == true { return true }
+            if isPressed(control) { return true }
             guard item.id > 0, item.id <= FunctionToolbarItem.functionKeys.count else {
                 return false
             }
             return keyPressFlags[FunctionToolbarItem.functionKeys[item.id - 1]]?.isPressed == true
         }
+    }
+
+    // MARK: - System Controls
+    private func isPressed(_ control: SystemControl) -> Bool {
+        if let key = control.virtualKey { return keyPressFlags[key]?.isPressed == true }
+        return controlPressFlags[control]?.isPressed == true
     }
 
     // MARK: - Lifecycle
@@ -183,7 +192,10 @@ final class PhysicalKeyboardState {
         }
         if isRunning, globalMonitor == nil {
             globalMonitor = NSEvent.addGlobalMonitorForEvents(
-                matching: [.keyDown, .keyUp, .flagsChanged, .systemDefined]
+                matching: [
+                    .keyDown, .keyUp, .flagsChanged, .systemDefined,
+                    .leftMouseDown, .rightMouseDown, .otherMouseDown,
+                ]
             ) { [weak self] event in
                 MainActor.assumeIsolated { self?.receive(event) }
             }
@@ -212,7 +224,10 @@ final class PhysicalKeyboardState {
             return
         }
         switch event.type {
+        case .leftMouseDown, .rightMouseDown, .otherMouseDown:
+            onExternalInput?()
         case .keyDown, .keyUp:
+            if event.type == .keyDown { onExternalInput?() }
             guard let key = Key(rawValue: event.keyCode) else { return }
             recordPhysicalKey(key, isDown: event.type == .keyDown)
             snapshot.setKey(key, isDown: event.type == .keyDown)
@@ -268,9 +283,9 @@ final class PhysicalKeyboardState {
     }
 
     // MARK: - Posted Flags
-    /// A key event posted with modifier flags (a right-click's Shift) briefly marks
-    /// the left-side modifier key down in the HID state without a flagsChanged event.
-    /// Mask it so a poll during that window cannot latch a ghost modifier press.
+    /// System-focus delivery on the lock screen can mark a modifier down in
+    /// the HID state without a flagsChanged event. Exclude these synthetic flags
+    /// during polling, and keep independently observed physical keys.
     func recordPostedFlags(_ flags: CGEventFlags) {
         guard !flags.isEmpty else { return }
         if flags.contains(.maskShift) { maskSyntheticKey(.leftShift) }
@@ -395,6 +410,9 @@ final class PhysicalKeyboardState {
         case NX_KEYTYPE_BRIGHTNESS_UP: .brightnessUp
         case NX_KEYTYPE_SOUND_DOWN: .volumeDown
         case NX_KEYTYPE_SOUND_UP: .volumeUp
+        case NX_KEYTYPE_ILLUMINATION_UP: .illuminationUp
+        case NX_KEYTYPE_ILLUMINATION_DOWN: .illuminationDown
+        case NX_KEYTYPE_ILLUMINATION_TOGGLE: .illuminationToggle
         case NX_KEYTYPE_MUTE: .mute
         case NX_KEYTYPE_PLAY: .playPause
         case NX_KEYTYPE_PREVIOUS, NX_KEYTYPE_REWIND: .previousTrack

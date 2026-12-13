@@ -102,7 +102,7 @@ nonisolated extension KeyboardTheme {
         name: "Tokyo Night",
         light: .lightTheme(
             chassis: 0xD0D5E3, chrome: 0xE1E2E7, keyFill: 0xF4F5F9,
-            label: 0x3760BF, secondaryLabel: 0x6172B0, ink: 0x848CB5,
+            label: 0x2A4D9C, secondaryLabel: 0x4C598B, ink: 0x848CB5,
             active: 0x2E7DE9, deadKey: 0xB15C00, error: 0xF52A65
         ),
         dark: .darkTheme(
@@ -130,7 +130,7 @@ nonisolated extension KeyboardTheme {
         name: "Catppuccin",
         light: .lightTheme(
             chassis: 0xDCE0E8, chrome: 0xE6E9EF, keyFill: 0xEFF1F5,
-            label: 0x4C4F69, secondaryLabel: 0x6C6F85, ink: 0x9CA0B0,
+            label: 0x4C4F69, secondaryLabel: 0x5F6176, ink: 0x9CA0B0,
             active: 0x8839EF, deadKey: 0xFE640B, error: 0xD20F39
         ),
         dark: .darkTheme(
@@ -146,7 +146,7 @@ nonisolated extension KeyboardTheme {
         name: "Paper",
         light: .lightTheme(
             chassis: 0xE4E1D8, chrome: 0xECE9E1, keyFill: 0xFBFAF6,
-            label: 0x2B2A26, secondaryLabel: 0x6F6B62, ink: 0x8A8475,
+            label: 0x2B2A26, secondaryLabel: 0x66625B, ink: 0x8A8475,
             active: 0x2F7D4F, deadKey: 0xC46A00, error: 0xB3261E
         ),
         dark: nil
@@ -236,7 +236,7 @@ nonisolated extension KeyboardTheme {
         name: "Solarized",
         light: .lightTheme(
             chassis: 0xEEE8D5, chrome: 0xF5EFDC, keyFill: 0xFDF6E3,
-            label: 0x073642, secondaryLabel: 0x586E75, ink: 0x93A1A1,
+            label: 0x073642, secondaryLabel: 0x546A71, ink: 0x93A1A1,
             active: 0x268BD2, deadKey: 0xCB4B16, error: 0xDC322F
         ),
         dark: .darkTheme(
@@ -252,7 +252,7 @@ nonisolated extension KeyboardTheme {
         name: "Rosé Pine",
         light: .lightTheme(
             chassis: 0xF2E9E1, chrome: 0xFAF4ED, keyFill: 0xFFFAF3,
-            label: 0x575279, secondaryLabel: 0x797593, ink: 0x9893A5,
+            label: 0x575279, secondaryLabel: 0x6A6680, ink: 0x9893A5,
             active: 0x907AA9, deadKey: 0xEA9D34, error: 0xB4637A
         ),
         dark: .darkTheme(
@@ -280,12 +280,12 @@ nonisolated extension KeyboardTheme {
         name: "Everforest",
         light: .lightTheme(
             chassis: 0xE6E2CC, chrome: 0xEFEBD4, keyFill: 0xFDF6E3,
-            label: 0x5C6A72, secondaryLabel: 0x829181, ink: 0x939F91,
+            label: 0x48565D, secondaryLabel: 0x5C665C, ink: 0x939F91,
             active: 0x35A77C, deadKey: 0xF57D26, error: 0xF85552
         ),
         dark: .darkTheme(
             chassis: 0x232A2E, chrome: 0x2D353B, keyFill: 0x3D484D,
-            label: 0xD3C6AA, secondaryLabel: 0x9DA9A0, border: 0x475258,
+            label: 0xD3C6AA, secondaryLabel: 0xB0B9B2, border: 0x475258,
             active: 0xA7C080, deadKey: 0xE69875, error: 0xE67E80
         ),
         group: .community

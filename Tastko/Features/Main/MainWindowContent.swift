@@ -4,9 +4,9 @@ import SwiftUI
 
 // MARK: - MainWindowContent
 struct MainWindowContent: View {
-    @Default(.selectedPanelEditorPanelID) private var selectedPanelIdentifier
-
-    @Environment(\.keyboardService) private var keyboardService
+    @Default(.keyDwellEnabled) private var dwellEnabled
+    @Default(.keyDwellDuration) private var dwellDuration
+    @Default(.keyDwellTolerance) private var dwellTolerance
     @Environment(\.floatingWindowController) private var floatingWindowController
     @Environment(\.panelEditorProfileStore) private var profileStore
     @Environment(\.windowDimensions) private var windowDimensions
@@ -40,7 +40,10 @@ struct MainWindowContent: View {
     // MARK: - Expanded Content
     private var expandedContent: some View {
         let panel = selectedPanel
-        let scale = toolbarScale(for: panel)
+        let scale = PanelEditorWindowMetrics.keyboardScale(
+            for: panel.layoutBounds.size,
+            width: windowDimensions.size.width
+        )
 
         return VStack(alignment: .leading, spacing: 0) {
             AppTitlebar(
@@ -50,7 +53,7 @@ struct MainWindowContent: View {
                 PanelEditorPanelPickerMenu(
                     profiles: profileStore.profiles,
                     selectedPanel: panel,
-                    selectPanel: selectPanel,
+                    selectPanel: floatingWindowController.selectPanel,
                     reload: reloadProfilesAndWindow
                 )
             }
@@ -59,69 +62,33 @@ struct MainWindowContent: View {
             FunctionToolbarRow(scale: scale)
 
             KeyboardStatusView(
-                profileError: panel == nil ? nil : profileStore.errorDescription,
+                profileError: profileStore.errorDescription,
                 reloadProfiles: reloadProfilesAndWindow
             )
             .zIndex(1)
 
-            panelContent(panel)
+            PanelEditorLayoutView(panel: panel)
+                .padding(KeyboardDesign.Metrics.panelInset)
                 .frame(maxWidth: .infinity)
                 .frame(
-                    height: panel.map {
-                        $0.layoutBounds.height * scale
-                            + PanelEditorWindowMetrics.panelPadding
-                    }
+                    height: panel.layoutBounds.height * scale
+                        + PanelEditorWindowMetrics.panelPadding
                 )
                 .zIndex(0)
         }
         .frame(maxHeight: .infinity, alignment: .bottom)
+        .environment(
+            \.keyDwell,
+            dwellEnabled
+                ? KeyDwellConfiguration(duration: dwellDuration, tolerance: dwellTolerance) : nil
+        )
         .onAppear {
-            if profileStore.profiles.isEmpty {
-                reloadProfiles()
-            }
-            else {
-                repairSelection()
-                profileStore.reloadIfChangedInBackground { repairSelection() }
-            }
-        }
-        .onChange(of: profileStore.panelIDs) {
-            repairSelection()
+            refreshProfilesIfChanged()
         }
         .onReceive(
             NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)
         ) { _ in
-            profileStore.reloadIfChangedInBackground { repairSelection() }
-        }
-    }
-
-    // MARK: - Panel Content
-    private func toolbarScale(for panel: PanelEditorPanel?) -> CGFloat {
-        guard let panel else { return 1 }
-        return PanelEditorWindowMetrics.keyboardScale(
-            for: panel.layoutBounds.size,
-            width: windowDimensions.size.width
-        )
-    }
-
-    @ViewBuilder
-    private func panelContent(_ panel: PanelEditorPanel?) -> some View {
-        if let panel {
-            PanelEditorLayoutView(panel: panel)
-                .padding(KeyboardDesign.Metrics.panelInset)
-        }
-        else {
-            ContentUnavailableView {
-                Label("No Panel Editor Layout", systemImage: "rectangle.3.group")
-            } description: {
-                Text(
-                    profileStore.errorDescription
-                        ?? "Create a panel in macOS Panel Editor, then reload profiles."
-                )
-            } actions: {
-                Button("Reload", systemImage: "arrow.clockwise") {
-                    reloadProfilesAndWindow()
-                }
-            }
+            refreshProfilesIfChanged()
         }
     }
 
@@ -168,35 +135,23 @@ struct MainWindowContent: View {
     }
 
     // MARK: - Selection
-    private var selectedPanel: PanelEditorPanel? {
-        if let selectedPanelIdentifier,
-            let selectedPanel = profileStore.panel(withID: selectedPanelIdentifier)
-        {
-            return selectedPanel
-        }
-        return profileStore.panels.first
+    private var selectedPanel: PanelEditorPanel {
+        profileStore.selectedPanel(for: floatingWindowController.selectedPanelID)
     }
 
-    private func selectPanel(_ panel: PanelEditorPanel) {
-        keyboardService.releaseAll()
-        selectedPanelIdentifier = panel.id
-        floatingWindowController.updateSettings()
-    }
-
-    private func repairSelection() {
-        let nextID = selectedPanel?.id
-        if selectedPanelIdentifier != nextID {
-            selectedPanelIdentifier = nextID
+    // MARK: - Background Refresh
+    private func refreshProfilesIfChanged() {
+        let previousSize = selectedPanel.layoutBounds.size
+        profileStore.reloadIfChangedInBackground {
+            if selectedPanel.layoutBounds.size != previousSize {
+                floatingWindowController.updateSettings()
+            }
         }
     }
 
-    private func reloadProfiles() {
-        profileStore.reload()
-        repairSelection()
-    }
-
+    // MARK: - Manual Reload
     private func reloadProfilesAndWindow() {
-        reloadProfiles()
+        profileStore.reload()
         floatingWindowController.updateSettings()
     }
 }

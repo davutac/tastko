@@ -210,8 +210,7 @@ nonisolated enum PanelEditorProfileImporter {
         let title =
             explicitTitle?.isEmpty == false
             ? explicitTitle!
-            : importedAction.action == .toggleFunctionToolbar
-                ? "Toolbar" : importedAction.key?.panelEditorDisplayTitle ?? ""
+            : importedAction.title
         let secondaryTitle =
             explicitTitle?.isEmpty == false
             ? nil
@@ -243,73 +242,142 @@ nonisolated enum PanelEditorProfileImporter {
 
     // MARK: - Actions
     private static func importedAction(from button: [String: Any]) -> ImportedAction {
-        if let actions = button["Actions"] as? [[String: Any]],
-            actions.count == 1,
-            actions[0]["ActionType"] as? String == "ActionToolbarVisibility",
-            let parameters = actions[0]["ActionParam"] as? [String: Any],
-            parameters["PanelID"] as? String == "ACSH.systemPanel.dynamic.bestFunctionKeys",
-            (parameters["ToolbarVisibilityChangeMode"] as? NSNumber)?.intValue == 3
-        {
+        guard let actions = button["Actions"] as? [[String: Any]], !actions.isEmpty else {
+            return .unsupported
+        }
+
+        if actions.count == 1, let type = actions[0]["ActionType"] as? String {
+            let parameters = actions[0]["ActionParam"] as? [String: Any] ?? [:]
+            switch type {
+            case "ActionToolbarVisibility":
+                guard let number = parameters["ToolbarVisibilityChangeMode"] as? NSNumber,
+                    CFGetTypeID(number) != CFBooleanGetTypeID(),
+                    let mode = Int(exactly: number),
+                    let change = ToolbarVisibilityChange(rawValue: mode)
+                else { return .unsupported }
+                switch parameters["PanelID"] as? String {
+                case "ACSH.systemPanel.dynamic.bestFunctionKeys":
+                    if change == .toggle { return ImportedAction(.toggleFunctionToolbar) }
+                    return ImportedAction(.panel(.functionToolbar(visible: change == .show)))
+                case "ACSH.systemPanel.dynamic.bestSuggestions":
+                    return ImportedAction(.panel(.suggestions(change)))
+                default: return .unsupported
+                }
+            case "ActionOpenPanelEditor":
+                return ImportedAction(.panel(.openEditor))
+            case "ActionOpenPanel":
+                guard let id = parameters["PanelID"] as? String, !id.isEmpty,
+                    !id.hasPrefix("ACSH.systemPanel.") || id == "ACSH.systemPanel.dynamic.bestKB"
+                else {
+                    return .unsupported
+                }
+                return ImportedAction(.panel(.open(id)))
+            case "ActionBack":
+                return ImportedAction(.panel(.back))
+            case "ActionSystem":
+                guard let name = parameters["Action"] as? String,
+                    let control = SystemControl(panelAction: name)
+                else { return .unsupported }
+                return ImportedAction(.system(control))
+            default:
+                break
+            }
+        }
+
+        // Decode the entire recording before enabling it. Dropping even one unsupported
+        // event could change the meaning of the remaining keys (especially a shortcut).
+        var events: [[String: Any]] = []
+        var sticky = false
+        var momentary = false
+        for action in actions {
+            if action["ActionType"] as? String == "ActionPerformKeyMacro" {
+                guard let parameters = action["ActionParam"] as? [String: Any],
+                    let recording = (parameters["Events"] ?? parameters["Actions"])
+                        as? [[String: Any]],
+                    !recording.isEmpty
+                else { return .unsupported }
+                events.append(contentsOf: recording)
+                sticky = sticky || parameters["isStickyKey"] as? Bool == true
+                momentary = momentary || parameters["shouldNotLockModifier"] as? Bool == true
+            }
+            else {
+                events.append(action)
+            }
+        }
+
+        var steps: [KeyMacroStep] = []
+        for event in events {
+            guard let parameters = event["ActionParam"] as? [String: Any] else {
+                return .unsupported
+            }
+            switch event["ActionType"] as? String {
+            case "ActionPressKeyCode":
+                guard let key = key(from: parameters),
+                    var flags = modifiers(from: parameters["Modifiers"])
+                else { return .unsupported }
+                flags.subtract(key.intrinsicModifiers)
+                if let modifier = key.modifierKey { flags.subtract(modifier.modifiers) }
+                steps.append(.key(KeyStroke(key, modifiers: flags)))
+                momentary = momentary || parameters["shouldNotLockModifier"] as? Bool == true
+            case "ActionPressKeyCharSequence":
+                guard let string = parameters["CharString"] as? String, !string.isEmpty else {
+                    return .unsupported
+                }
+                steps.append(.text(string))
+            default:
+                return .unsupported
+            }
+        }
+
+        let behavior: KeyPressBehavior = sticky ? .sticky : .pressAndRelease
+        if steps.count == 1, case .key(let stroke) = steps[0] {
+            if let modifier = stroke.key.modifierKey {
+                return ImportedAction(
+                    .modifier(modifier),
+                    key: stroke.key,
+                    behavior: momentary ? .momentary : .oneShot
+                )
+            }
             return ImportedAction(
-                action: .toggleFunctionToolbar,
-                key: nil,
-                pressBehavior: .pressAndRelease
+                .keyStroke(stroke),
+                key: stroke.key,
+                behavior: stroke.key == .capsLock ? .pressAndRelease : behavior
             )
         }
-
-        guard
-            let actions = button["Actions"] as? [[String: Any]],
-            actions.count == 1,
-            actions[0]["ActionType"] as? String == "ActionPerformKeyMacro",
-            let actionParameters = actions[0]["ActionParam"] as? [String: Any],
-            let events = actionParameters["Events"] as? [[String: Any]],
-            events.count == 1,
-            events[0]["ActionType"] as? String == "ActionPressKeyCode",
-            let eventParameters = events[0]["ActionParam"] as? [String: Any],
-            let key = key(from: eventParameters)
-        else {
-            return ImportedAction(action: .none, key: nil, pressBehavior: .pressAndRelease)
-        }
-
-        let modifiers = modifiers(from: eventParameters["Modifiers"] as? NSNumber)
-
-        if modifiers.isEmpty, let modifier = key.modifierKey {
-            return ImportedAction(
-                action: .modifier(modifier),
-                key: key,
-                pressBehavior: .oneShot
-            )
-        }
-
-        return ImportedAction(
-            action: .keyStroke(KeyStroke(key, modifiers: modifiers)),
-            key: key,
-            pressBehavior: .pressAndRelease
-        )
+        // Literal strings must preserve case and whitespace even under Caps Lock.
+        return ImportedAction(.macro(steps), behavior: behavior)
     }
 
+    // MARK: - Virtual Key Codes
     private static func key(from parameters: [String: Any]) -> Key? {
-        let usesMacKeyCode = (parameters["UsesMacKeyCode"] as? NSNumber)?.boolValue ?? false
-
-        if usesMacKeyCode,
-            let rawValue = (parameters["MacKeyCode"] as? NSNumber)?.uint16Value
+        guard parameters["UsesMacKeyCode"] == nil || parameters["UsesMacKeyCode"] is Bool
+        else { return nil }
+        if parameters["UsesMacKeyCode"] as? Bool == true
+            || (parameters["UsesMacKeyCode"] == nil && parameters["USBKeyCode"] == nil)
         {
-            return Key(rawValue: rawValue)
+            guard let number = parameters["MacKeyCode"] as? NSNumber,
+                CFGetTypeID(number) != CFBooleanGetTypeID(),
+                let code = UInt16(exactly: number)
+            else { return nil }
+            return Key(rawValue: code)
         }
 
-        guard let usage = (parameters["USBKeyCode"] as? NSNumber)?.intValue else {
-            return nil
-        }
-
+        guard let number = parameters["USBKeyCode"] as? NSNumber,
+            CFGetTypeID(number) != CFBooleanGetTypeID(),
+            let usage = Int(exactly: number)
+        else { return nil }
         return USBKeyCodeMap.key(for: usage)
     }
 
-    private static func modifiers(from number: NSNumber?) -> KeyModifiers {
-        guard let number else {
-            return []
-        }
+    // MARK: - Modifier Flags
+    private static func modifiers(from value: Any?) -> KeyModifiers? {
+        guard let value else { return [] }
+        guard let number = value as? NSNumber,
+            CFGetTypeID(number) != CFBooleanGetTypeID(),
+            let raw = UInt64(exactly: number)
+        else { return nil }
 
-        let flags = CGEventFlags(rawValue: number.uint64Value)
+        let flags = CGEventFlags(rawValue: raw)
         var modifiers: KeyModifiers = []
 
         if flags.contains(.maskCommand) { modifiers.insert(.command) }
@@ -384,6 +452,34 @@ private nonisolated struct ImportedAction {
     let action: KeyAction
     let key: Key?
     let pressBehavior: KeyPressBehavior
+
+    static let unsupported = Self(.none)
+
+    // MARK: - Initialization
+    init(_ action: KeyAction, key: Key? = nil, behavior: KeyPressBehavior = .pressAndRelease) {
+        self.action = action
+        self.key = key
+        self.pressBehavior = behavior
+    }
+
+    // MARK: - Default Label
+    var title: String {
+        if let key { return key.panelEditorDisplayTitle }
+        switch action {
+        case .toggleFunctionToolbar, .panel(.functionToolbar): return "Toolbar"
+        case .panel(.suggestions): return "Suggestions"
+        case .panel(.openEditor): return "Open Panel Editor"
+        case .panel(.back): return "Back"
+        case .panel(.open): return "Open panel"
+        case .system(let control): return control.presentation.title
+        case .macro(let steps):
+            if steps.count == 1, case .text(let string) = steps[0] {
+                return String(string.prefix(32))
+            }
+            return "Macro"
+        default: return ""
+        }
+    }
 }
 
 // MARK: - USBKeyCodeMap
@@ -403,11 +499,15 @@ private nonisolated enum USBKeyCodeMap {
         64: .f7, 65: .f8, 66: .f9, 67: .f10, 68: .f11, 69: .f12,
         74: .home, 75: .pageUp, 76: .forwardDelete, 77: .end, 78: .pageDown,
         79: .rightArrow, 80: .leftArrow, 81: .downArrow, 82: .upArrow,
-        84: .keypadDivide, 85: .keypadMultiply, 86: .keypadMinus, 87: .keypadPlus,
+        83: .keypadClear, 84: .keypadDivide, 85: .keypadMultiply, 86: .keypadMinus, 87: .keypadPlus,
         88: .keypadEnter, 89: .keypad1, 90: .keypad2, 91: .keypad3,
         92: .keypad4, 93: .keypad5, 94: .keypad6, 95: .keypad7,
         96: .keypad8, 97: .keypad9, 98: .keypad0, 99: .keypadDecimal,
-        100: .isoSection,
+        100: .isoSection, 101: .contextualMenu, 103: .keypadEquals,
+        104: .f13, 105: .f14, 106: .f15, 107: .f16,
+        108: .f17, 109: .f18, 110: .f19, 111: .f20, 117: .help,
+        127: .mute, 128: .volumeUp, 129: .volumeDown,
+        133: .jisKeypadComma, 135: .jisUnderscore, 137: .jisYen, 144: .jisKana, 145: .jisEisu,
         224: .leftControl, 225: .leftShift, 226: .leftOption, 227: .leftCommand,
         228: .rightControl, 229: .rightShift, 230: .rightOption, 231: .rightCommand,
         232: .function,
@@ -416,105 +516,6 @@ private nonisolated enum USBKeyCodeMap {
     // MARK: - Lookup
     static func key(for usage: Int) -> Key? {
         keys[usage]
-    }
-}
-
-// MARK: - Key Panel Editor Presentation
-extension Key {
-    fileprivate nonisolated var panelEditorDisplayTitle: String {
-        switch self {
-        case .return, .keypadEnter:
-            "↩"
-        case .delete:
-            "⌫"
-        case .forwardDelete:
-            "⌦"
-        case .tab:
-            "⇥"
-        case .space:
-            "Space"
-        case .capsLock:
-            "⇪"
-        case .leftShift, .rightShift:
-            "⇧"
-        case .leftControl, .rightControl:
-            "⌃"
-        case .leftOption, .rightOption:
-            "⌥"
-        case .leftCommand, .rightCommand:
-            "⌘"
-        case .function:
-            "fn"
-        case .leftArrow:
-            "←"
-        case .rightArrow:
-            "→"
-        case .downArrow:
-            "↓"
-        case .upArrow:
-            "↑"
-        default:
-            displayTitle
-        }
-    }
-
-    fileprivate nonisolated var panelEditorShiftedTitle: String? {
-        switch self {
-        case .isoSection: "±"
-        case .one: "!"
-        case .two: "@"
-        case .three: "#"
-        case .four: "$"
-        case .five: "%"
-        case .six: "^"
-        case .seven: "&"
-        case .eight: "*"
-        case .nine: "("
-        case .zero: ")"
-        case .minus: "_"
-        case .equal: "+"
-        case .leftBracket: "{"
-        case .rightBracket: "}"
-        case .semicolon: ":"
-        case .quote: "\""
-        case .backslash: "|"
-        case .grave: "~"
-        case .comma: "<"
-        case .period: ">"
-        case .slash: "?"
-        default: nil
-        }
-    }
-
-    fileprivate nonisolated var modifierKey: ModifierKey? {
-        switch self {
-        case .leftShift: .leftShift
-        case .rightShift: .rightShift
-        case .leftCommand: .leftCommand
-        case .rightCommand: .rightCommand
-        case .leftOption: .leftOption
-        case .rightOption: .rightOption
-        case .leftControl: .leftControl
-        case .rightControl: .rightControl
-        case .function: .function
-        default: nil
-        }
-    }
-}
-
-// MARK: - KeyAction Shift
-extension KeyAction {
-    fileprivate nonisolated var addingShiftModifier: KeyAction {
-        guard case .keyStroke(let stroke) = self else {
-            return .none
-        }
-
-        return .keyStroke(
-            KeyStroke(
-                stroke.key,
-                modifiers: stroke.modifiers.union(.shift)
-            )
-        )
     }
 }
 

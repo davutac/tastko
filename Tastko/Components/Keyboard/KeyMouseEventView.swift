@@ -58,7 +58,7 @@ enum KeyPointerDisposition: Equatable {
 /// the key view's coordinates, top-left origin; times are the events' timestamps.
 struct KeyPointerTracking {
     /// The press went down here. Called before `mousePressed`.
-    let began: (CGPoint, TimeInterval) -> Void
+    let began: (CGPoint, TimeInterval, Int) -> Void
     /// The pointer moved while pressed.
     let moved: (CGPoint, TimeInterval) -> KeyPointerDisposition
     /// A press `moved` kept past the key was released: where, when, and whether inside the key.
@@ -157,9 +157,10 @@ struct KeyMouseEventView: NSViewRepresentable {
             _ view: KeyMouseEventNSView,
             didBegin button: KeyMouseButton,
             at point: CGPoint,
-            time: TimeInterval
+            time: TimeInterval,
+            clickCount: Int
         ) {
-            pointer?.began(point, time)
+            pointer?.began(point, time, clickCount)
         }
 
         func keyMouseEventView(
@@ -199,7 +200,8 @@ protocol KeyMouseEventNSViewDelegate: AnyObject {
         _ view: KeyMouseEventNSView,
         didBegin button: KeyMouseButton,
         at point: CGPoint,
-        time: TimeInterval
+        time: TimeInterval,
+        clickCount: Int
     )
     /// The pointer moved during the press; the answer says whether leaving the key cancels it.
     func keyMouseEventView(
@@ -225,7 +227,8 @@ extension KeyMouseEventNSViewDelegate {
         _ view: KeyMouseEventNSView,
         didBegin button: KeyMouseButton,
         at point: CGPoint,
-        time: TimeInterval
+        time: TimeInterval,
+        clickCount: Int
     ) {}
 
     func keyMouseEventView(
@@ -314,13 +317,15 @@ final class KeyMouseEventNSView: NSView, WindowMouseInteractiveRegion {
 
     // MARK: - Tracking
     private func beginTracking(_ button: KeyMouseButton, with event: NSEvent) {
+        cancelTracking()
         pressedButton = button
         tracksOutside = false
         delegate?.keyMouseEventView(
             self,
             didBegin: button,
             at: convert(event.locationInWindow, from: nil),
-            time: event.timestamp
+            time: event.timestamp,
+            clickCount: event.clickCount
         )
         delegate?.keyMouseEventView(self, didPress: button)
     }
@@ -374,7 +379,7 @@ final class KeyMouseEventNSView: NSView, WindowMouseInteractiveRegion {
                 to: location,
                 time: event.timestamp
             ) ?? .standard
-        if disposition != .standard { tracksOutside = true }
+        tracksOutside = disposition != .standard
         if !tracksOutside, !hitRegion.contains(location, in: bounds) {
             cancelTracking()
         }

@@ -45,6 +45,24 @@ struct LoginWindowKeyboardTests {
         }
     }
 
+    // MARK: - Imported Commands
+    @Test(arguments: [
+        KeyAction.macro([.key(KeyStroke(.a)), .text("private")]), .system(.dictation),
+        .panel(.open("private")), .keyStroke(KeyStroke(.spotlight)),
+        .keyStroke(KeyStroke(.volumeUp)), .keyStroke(KeyStroke(.q, modifiers: .command)),
+        .keyStroke(KeyStroke(.a, modifiers: .control)),
+    ])
+    func importedCommandsNeverReachLoginSnapshots(_ action: KeyAction) throws {
+        let original = panel(extraAction: action)
+        #expect(throws: (any Error).self) {
+            try LoginWindowKeyboard(panel: original, width: 820).validate()
+        }
+        let safe = LoginWindowKeyboard.sanitized(original)
+        try LoginWindowKeyboard(panel: safe, width: 820).validate()
+        #expect(safe.buttons.last?.primaryAction == KeyAction.none)
+        #expect(safe.buttons.last?.title == "")
+    }
+
     // MARK: - Session Boundaries
     @Test func onlyTheRootPreloginSessionCanPostInput() {
         #expect(LoginWindowSession.allowsInput(userID: 0, loginDone: false))

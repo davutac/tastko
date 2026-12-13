@@ -19,6 +19,7 @@ protocol KeyboardTargetResolving {
 // MARK: - KeyboardEventPosting
 @MainActor
 protocol KeyboardEventPosting {
+    func setLockScreenDelivery(_ locked: Bool)
     func postText(_ text: String, to target: FocusedKeyboardTarget) throws
     func replacePrefix(_ count: Int, with text: String, to target: FocusedKeyboardTarget) throws
     func postTextToSystemFocus(_ text: String) throws
@@ -27,6 +28,9 @@ protocol KeyboardEventPosting {
 }
 
 extension KeyboardEventPosting {
+    // MARK: - Lock-Screen Routing
+    func setLockScreenDelivery(_ locked: Bool) {}
+
     // MARK: - Repeat Delivery
     func postKeyRepeat(_ key: Key, modifiers: KeyModifiers) throws {
         try postKey(key, modifiers: modifiers, keyDown: true)

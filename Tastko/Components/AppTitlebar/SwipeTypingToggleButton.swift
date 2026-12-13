@@ -12,7 +12,6 @@ struct SwipeTypingToggleButton: View {
         Button(helpText, systemImage: isOn ? "hand.draw.fill" : "hand.draw") {
             isOn.toggle()
         }
-        .buttonStyle(.plain)
         .labelStyle(.iconOnly)
         .foregroundStyle(isOn ? palette.active : palette.secondaryLabel)
         .accessibilityLabel("Swipe typing")

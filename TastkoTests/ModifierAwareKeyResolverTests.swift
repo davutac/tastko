@@ -143,6 +143,57 @@ struct ModifierAwareKeyResolverTests {
     }
 
     // MARK: - Fixtures
+    // MARK: - Fn Legends
+    @Test func fnPreservesLayoutCharactersOnPrintableKeys() throws {
+        let translator = try keyboardLayoutTranslator("com.apple.keylayout.German")
+        for key in [Key.y, .z, .leftBracket, .two] {
+            let resolved = ModifierAwareKeyResolver.presentation(
+                from: base(key),
+                translator: translator,
+                latchedModifiers: [.function],
+                physicalModifiers: [],
+                isCapsLockEnabled: false
+            )
+            #expect(resolved.title == translator.label(for: KeyStroke(key))?.title)
+            #expect(resolved.leftClickAction == .keyStroke(KeyStroke(key, modifiers: .function)))
+        }
+    }
+
+    // MARK: - Dead Key Preview
+    @Test(arguments: [
+        ("com.apple.keylayout.US", KeyStroke(.e, modifiers: .option)),
+        ("com.apple.keylayout.German", KeyStroke(.equal)),
+    ])
+    func accentPreviewFollowsSuccessfulKeystrokes(_ id: String, _ accent: KeyStroke) throws {
+        let translator = try keyboardLayoutTranslator(id)
+        let poster = FakeKeyboardEventPoster()
+        let service = KeyboardService(
+            targetResolver: FakeKeyboardTargetResolver(target: keyboardServiceTarget()),
+            eventPoster: poster,
+            keyLabels: translator
+        )
+        #expect(translator.label(for: KeyStroke(.e))?.title == "e")
+        try service.tap(accent)
+        #expect(translator.isComposing)
+        #expect(translator.label(for: KeyStroke(.e))?.title == "é")
+        #expect(translator.label(for: KeyStroke(.e, modifiers: .shift))?.title == "É")
+        #expect(translator.label(for: KeyStroke(.x))?.title == "x")
+        #expect(translator.isComposing)
+        try service.tap(KeyStroke(.e))
+        #expect(!translator.isComposing)
+        #expect(translator.label(for: KeyStroke(.e))?.title == "e")
+        try service.tap(accent)
+        service.cancelPresses()
+        #expect(!translator.isComposing)
+        try service.tap(accent)
+        try service.type("Literal")
+        #expect(!translator.isComposing)
+        poster.failingKeyPostAttempts = [poster.keyPostAttempts + 1]
+        #expect(throws: KeyboardServiceError.self) { try service.tap(accent) }
+        #expect(!translator.isComposing)
+    }
+
+    // MARK: - Base Key
     private func base(_ key: Key) -> ResolvedKey {
         ResolvedKey(
             title: key == .a ? "A" : "Key",

@@ -43,25 +43,31 @@ private struct KeycapButtonContent: View {
     let scale: CGFloat
     let fillsWidth: Bool
     let isExternallyPressed: Bool
-    @Environment(\.keyboardPalette) private var palette
     @Environment(\.keycapCorners) private var corners
+    @Environment(\.controlSize) private var controlSize
     @State private var isHovered = false
 
     // MARK: - Interaction
     private var isPressed: Bool { configuration.isPressed || isExternallyPressed }
 
+    // MARK: - Horizontal Padding
+    private var horizontalPadding: CGFloat {
+        if fillsWidth { return 0 }
+        return controlSize == .small ? 8 : KeyboardDesign.Metrics.toolbarButtonInset
+    }
+
     // MARK: - Body
     var body: some View {
         KeycapSurface(
             shape: KeycapShape(cornerRadius: corners.radius * scale),
+            role: .control,
+            scale: scale,
             isPressed: isPressed,
             isHovered: isHovered
         ) {
             configuration.label
-                .font(.system(size: 15 * scale, weight: .medium))
-                .foregroundStyle(palette.label)
-                .keycapLabelInset(isPressed: isPressed)
-                .padding(.horizontal, fillsWidth ? 0 : KeyboardDesign.Metrics.suggestionInset)
+                .font(.system(size: 14 * scale, weight: .medium))
+                .padding(.horizontal, horizontalPadding)
                 .frame(maxWidth: fillsWidth ? .infinity : nil)
                 .frame(height: KeyboardDesign.Metrics.suggestionHeight * scale)
         }

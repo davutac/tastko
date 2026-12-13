@@ -35,7 +35,7 @@ final class TextPredictionService {
                 ]
                 let physical = CGEventSource.flagsState(.combinedSessionState)
                 return !physical.intersection(shortcuts).isEmpty
-                    || keyboard.latchedModifiers.contains {
+                    || keyboard.effectiveModifiers.contains {
                         !$0.modifiers.intersection([.command, .option, .control, .function]).isEmpty
                     }
             },

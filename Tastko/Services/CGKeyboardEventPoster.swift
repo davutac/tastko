@@ -1,16 +1,27 @@
+import Carbon
 import CoreGraphics
 
 // MARK: - CGKeyboardEventPoster
-struct CGKeyboardEventPoster: KeyboardEventPosting {
+@MainActor
+final class CGKeyboardEventPoster: KeyboardEventPosting {
     // Distinguish our posted events from physical or other applications' input.
-    static let predictionEventTag: Int64 = 0x41_6962_6F61_7264
+    nonisolated static let predictionEventTag: Int64 = 0x41_6962_6F61_7264
     private let source = CGEventSource(stateID: .combinedSessionState)
     /// Masks posted keys so physical-key feedback ignores Tastko's own events.
     private let physicalKeyboard: PhysicalKeyboardState
+    private(set) var focusTap: CGEventTapLocation = .cgSessionEventTap
 
     // MARK: - Initialization
     init(physicalKeyboard: PhysicalKeyboardState? = nil) {
         self.physicalKeyboard = physicalKeyboard ?? .shared
+    }
+
+    // MARK: - Delivery Location
+    /// Posting ordinary keys to the hardware layer makes macOS report Shift on
+    /// capital letters and Fn on arrows as physically held, even across launches.
+    /// Keep a recording on one session queue and use the system route only when locked.
+    func setLockScreenDelivery(_ locked: Bool) {
+        focusTap = locked ? .cghidEventTap : .cgSessionEventTap
     }
 
     // MARK: - System-Focus Text
@@ -21,6 +32,7 @@ struct CGKeyboardEventPoster: KeyboardEventPosting {
         }
     }
 
+    // MARK: - Targeted Text
     func postText(_ text: String, to target: FocusedKeyboardTarget) throws {
         for event in try textEvents(text) {
             post(event, keyDown: event.type == .keyDown, to: target.processIdentifier)
@@ -86,7 +98,7 @@ struct CGKeyboardEventPoster: KeyboardEventPosting {
             event.postToPid(processIdentifier)
         }
         else {
-            event.post(tap: .cghidEventTap)
+            event.post(tap: focusTap)
         }
     }
 
@@ -110,7 +122,10 @@ struct CGKeyboardEventPoster: KeyboardEventPosting {
         if key.rawValue >= 0x36 && key.rawValue <= 0x3F {
             event.type = .flagsChanged
         }
-        event.flags = modifiers.cgEventFlags
+        event.flags = modifiers.union(key.intrinsicModifiers).cgEventFlags
+        // CGEvent defaults to an ANSI keyboard even on ISO/JIS hardware. Match the
+        // Carbon keyboard type used to translate this input source's key legends.
+        event.setIntegerValueField(.keyboardEventKeyboardType, value: Int64(LMGetKbdType()))
         event.setIntegerValueField(.keyboardEventAutorepeat, value: isRepeat ? 1 : 0)
         event.setIntegerValueField(.eventSourceUserData, value: Self.predictionEventTag)
         return event
@@ -168,6 +183,8 @@ struct CGKeyboardEventPoster: KeyboardEventPosting {
 
         event.setIntegerValueField(.eventSourceUserData, value: Self.predictionEventTag)
 
+        // Literal strings must not inherit a shortcut from the shared event source.
+        event.flags = []
         characters.withUnsafeBufferPointer { buffer in
             event.keyboardSetUnicodeString(
                 stringLength: characters.count,

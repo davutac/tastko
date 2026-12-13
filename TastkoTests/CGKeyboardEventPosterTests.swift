@@ -1,3 +1,4 @@
+import Carbon
 import CoreGraphics
 import Testing
 
@@ -7,6 +8,20 @@ import Testing
 @MainActor
 struct CGKeyboardEventPosterTests {
     // These tests only create events. Never call postKey, postKeyRepeat, or CGEvent.post.
+
+    // MARK: - Session Routing
+    @Test func ordinaryTypingStaysOutOfTheHardwareKeyboardState() {
+        let poster = CGKeyboardEventPoster(physicalKeyboard: PhysicalKeyboardState())
+        let keyboard = KeyboardService(
+            targetResolver: FakeKeyboardTargetResolver(),
+            eventPoster: poster
+        )
+        #expect(poster.focusTap == .cgSessionEventTap)
+        keyboard.setScreenLocked(true, allowsInput: true)
+        #expect(poster.focusTap == .cghidEventTap)
+        keyboard.setScreenLocked(false, allowsInput: false)
+        #expect(poster.focusTap == .cgSessionEventTap)
+    }
 
     // MARK: - Function Events
     @Test func functionTransitionsAreTaggedFlagsChangedEvents() throws {
@@ -77,6 +92,7 @@ struct CGKeyboardEventPosterTests {
 
         #expect(event.type == (keyDown ? CGEventType.keyDown : .keyUp))
         #expect(event.getIntegerValueField(.keyboardEventKeycode) == Int64(key.rawValue))
+        #expect(event.getIntegerValueField(.keyboardEventKeyboardType) == Int64(LMGetKbdType()))
         #expect(
             event.flags == [
                 .maskCommand, .maskShift, .maskAlternate, .maskControl,
@@ -90,11 +106,46 @@ struct CGKeyboardEventPosterTests {
         )
     }
 
+    // MARK: - Intrinsic Keyboard Flags
+    @Test(
+        arguments: FunctionToolbarItem.functionKeys + [
+            .f13, .f14, .f15, .f16, .f17, .f18, .f19, .f20, .upArrow, .downArrow, .leftArrow,
+            .rightArrow, .pageUp, .pageDown, .home, .end, .forwardDelete, .help,
+            .missionControl, .dictation, .doNotDisturb, .spotlight, .launchpad,
+        ]
+    )
+    func navigationAndFunctionEventsCarryFnEvenOnTheStandardLayer(_ key: Key) throws {
+        let poster = CGKeyboardEventPoster()
+        let down = try poster.keyEvent(key, modifiers: .command, keyDown: true)
+        let up = try poster.keyEvent(key, modifiers: .command, keyDown: false)
+        #expect(down.flags == [.maskCommand, .maskSecondaryFn])
+        #expect(up.flags == down.flags)
+        #expect(down.type == .keyDown)
+        #expect(up.type == .keyUp)
+    }
+
+    // MARK: - Numeric Keypad
+    @Test(arguments: [Key.keypad0, .keypad9, .keypadPlus, .keypadDecimal])
+    func keypadEventsCarryNumericPad(_ key: Key) throws {
+        let event = try CGKeyboardEventPoster().keyEvent(key, modifiers: [], keyDown: true)
+        #expect(event.flags == .maskNumericPad)
+    }
+
+    // MARK: - Panel Editor Keypad Controls
+    @Test func clearAndEnterKeepTheFlagsFromTheNativeKeypadTemplate() throws {
+        let poster = CGKeyboardEventPoster()
+        let clear = try poster.keyEvent(.keypadClear, modifiers: .function, keyDown: true)
+        let enter = try poster.keyEvent(.keypadEnter, modifiers: [], keyDown: true)
+        #expect(clear.flags == .maskSecondaryFn)
+        #expect(enter.flags.isEmpty)
+    }
+
     // MARK: - Text Events
     @Test func longTextIsTypedInEventSizedChunksThatReassembleIt() throws {
         // The family emoji is 11 UTF-16 units and lands across the 20-unit boundary.
         let text = "Thanks for the update 👨‍👩‍👧‍👦 see you tomorrow at the café."
         let events = try CGKeyboardEventPoster().textEvents(text)
+        #expect(events.allSatisfy { $0.flags.isEmpty })
         let strings = events.map(Self.unicodeString)
 
         #expect(events.count.isMultiple(of: 2))

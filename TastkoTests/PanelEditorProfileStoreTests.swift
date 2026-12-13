@@ -6,6 +6,64 @@ import Testing
 // MARK: - PanelEditorProfileStoreTests
 @MainActor
 struct PanelEditorProfileStoreTests {
+    // MARK: - First Launch
+    @Test func missingDirectoryNeedsNoSetupAndDiscoversLaterProfiles() async throws {
+        let directory = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let profiles = directory.appending(path: "Profiles")
+        let store = PanelEditorProfileStore(profilesDirectoryURL: profiles)
+
+        #expect(!FileManager.default.fileExists(atPath: profiles.path))
+        #expect(store.errorDescription == nil)
+        #expect(store.profiles == [BuiltInKeyboards.profile])
+        #expect(store.selectedPanel(for: nil) == BuiltInKeyboards.standard)
+        #expect(store.selectedPanel(for: "unknown") == BuiltInKeyboards.standard)
+        let largeID = BuiltInKeyboards.largeKeys.id
+        #expect(store.selectedPanel(for: largeID) == BuiltInKeyboards.largeKeys)
+
+        try writeProfile(in: profiles)
+        await withCheckedContinuation { continuation in
+            store.reloadIfChangedInBackground { continuation.resume() }
+        }
+        #expect(store.errorDescription == nil)
+        #expect(store.selectedPanel(for: nil).name == "Fixture Panel")
+        #expect(store.selectedPanel(for: largeID) == BuiltInKeyboards.largeKeys)
+    }
+
+    // MARK: - Empty Profiles
+    @Test func emptyProfilesDoNotDisplaceBuiltIns() throws {
+        let directory = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = PanelEditorProfileStore(profilesDirectoryURL: directory)
+        #expect(store.panels == BuiltInKeyboards.profile.panels)
+        #expect(store.errorDescription == nil)
+        try writeProfile(in: directory, empty: true)
+        store.reload()
+        #expect(store.panels == BuiltInKeyboards.profile.panels)
+        #expect(store.errorDescription == nil)
+    }
+
+    // MARK: - Application Associations
+    @Test func appSpecificLayoutTemporarilyOverridesBuiltInChoice() throws {
+        let directory = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        try writeProfile(in: directory)
+        let store = PanelEditorProfileStore(profilesDirectoryURL: directory)
+        let largeID = BuiltInKeyboards.largeKeys.id
+        let associated = PanelEditorProfileStore.preferredPanel(
+            in: store.profiles,
+            forApplicationBundleIdentifier: "com.example.Editor",
+            currentPanelIdentifier: largeID
+        )
+        #expect(associated?.name == "Fixture Panel")
+        let other = PanelEditorProfileStore.preferredPanel(
+            in: store.profiles,
+            forApplicationBundleIdentifier: "com.example.Other",
+            currentPanelIdentifier: largeID
+        )
+        #expect(other == BuiltInKeyboards.largeKeys)
+    }
+
     // MARK: - Loading
     @Test func malformedPackageDoesNotHideValidProfiles() throws {
         let directory = try temporaryDirectory()
@@ -18,7 +76,7 @@ struct PanelEditorProfileStoreTests {
 
         let store = PanelEditorProfileStore(profilesDirectoryURL: directory)
 
-        #expect(store.panels.map(\.name) == ["Fixture Panel"])
+        #expect(store.panels.map(\.name) == ["Fixture Panel", "Standard", "Large Keys"])
         #expect(store.errorDescription?.contains("Broken.ascconfig") == true)
     }
 
@@ -38,11 +96,11 @@ struct PanelEditorProfileStoreTests {
         try writeProfile(in: directory, panelName: "Updated Panel")
         store.reload()
 
-        #expect(store.panels.map(\.name) == ["Updated Panel"])
+        #expect(store.panels.map(\.name) == ["Updated Panel", "Standard", "Large Keys"])
         #expect(store.errorDescription == nil)
     }
 
-    @Test func removingAllProfilesClearsTheOldKeyboard() throws {
+    @Test func removingAllProfilesFallsBackToStandard() throws {
         let directory = try temporaryDirectory()
         defer { try? FileManager.default.removeItem(at: directory) }
         try writeProfile(in: directory)
@@ -51,8 +109,9 @@ struct PanelEditorProfileStoreTests {
 
         store.reload()
 
-        #expect(store.panels.isEmpty)
-        #expect(store.errorDescription?.contains("Create a keyboard panel") == true)
+        #expect(store.panels == BuiltInKeyboards.profile.panels)
+        #expect(store.selectedPanel(for: "FIXTURE::PANEL") == BuiltInKeyboards.standard)
+        #expect(store.errorDescription == nil)
     }
 
     @Test func directoryReadFailureKeepsLastWorkingKeyboard() throws {
@@ -78,17 +137,41 @@ struct PanelEditorProfileStoreTests {
     }
 
     @discardableResult
-    private func writeProfile(in directory: URL, panelName: String = "Fixture Panel") throws -> URL
-    {
+    private func writeProfile(
+        in directory: URL,
+        panelName: String = "Fixture Panel",
+        empty: Bool = false
+    ) throws -> URL {
         let contents = directory.appending(path: "Fixture.ascconfig/Contents")
         let resources = contents.appending(path: "Resources")
         try FileManager.default.createDirectory(at: resources, withIntermediateDirectories: true)
         let info = [
             "ASCConfigurationIdentifier": "FIXTURE", "ASCConfigurationDisplayName": "Fixture",
         ]
+        let button: [String: Any] = [
+            "ID": "A", "PanelObjectType": "Button", "Rect": "{{0, 0}, {40, 40}}",
+            "Actions": [
+                [
+                    "ActionType": "ActionPerformKeyMacro",
+                    "ActionParam": [
+                        "Events": [
+                            [
+                                "ActionType": "ActionPressKeyCode",
+                                "ActionParam": ["USBKeyCode": 4],
+                            ]
+                        ]
+                    ],
+                ]
+            ],
+        ]
         let definitions: [String: Any] = [
             "Panels": [
-                "PANEL": ["Name": panelName, "Rect": "{{0, 0}, {200, 100}}", "PanelObjects": []]
+                "PANEL": [
+                    "Name": panelName, "Rect": "{{0, 0}, {200, 100}}",
+                    "ShowPanelLocationString": "DefaultHomePanel",
+                    "AssociatedApplications": [["ApplicationBundleID": "com.example.Editor"]],
+                    "PanelObjects": empty ? [] : [button],
+                ]
             ]
         ]
         try PropertyListSerialization.data(fromPropertyList: info, format: .xml, options: 0)

@@ -1,5 +1,5 @@
 // MARK: - Key Display
-extension Key {
+nonisolated extension Key {
     nonisolated var displayTitle: String {
         switch self {
         case .a:
@@ -242,6 +242,18 @@ extension Key {
             "Down Arrow"
         case .upArrow:
             "Up Arrow"
+        case .launchpad:
+            "Launchpad"
+        case .missionControl:
+            "Mission Control"
+        case .dictation:
+            "Dictation"
+        case .spotlight:
+            "Spotlight"
+        case .doNotDisturb:
+            "Do Not Disturb"
+        case .keyboardLayoutSelect:
+            "Input Source"
         }
     }
 }

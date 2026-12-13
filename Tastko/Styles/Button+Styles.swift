@@ -1,48 +1,52 @@
 import SwiftUI
 
-// MARK: - SubtleIconButtonStyle
-struct SubtleIconButtonStyle: ButtonStyle {
+// MARK: - TitlebarButtonStyle
+struct TitlebarButtonStyle: ButtonStyle {
+    var isWindowControl = false
+
     // MARK: - Body
     func makeBody(configuration: Configuration) -> some View {
-        SubtleIconButtonContent(configuration: configuration)
+        TitlebarButtonContent(configuration: configuration, isWindowControl: isWindowControl)
     }
 }
 
-// MARK: - SubtleIconButtonContent
-private struct SubtleIconButtonContent: View {
+// MARK: - TitlebarButtonContent
+private struct TitlebarButtonContent: View {
     let configuration: ButtonStyleConfiguration
+    let isWindowControl: Bool
     @Environment(\.isEnabled) private var isEnabled
+    @Environment(\.controlSize) private var controlSize
     @Environment(\.keyboardPalette) private var palette
-    @Environment(\.keycapCorners) private var corners
     @State private var isHovered = false
 
     // MARK: - Body
     var body: some View {
+        let size = KeyboardDesign.Metrics.titlebarButtonSize
+        let isCompact = controlSize == .small
         configuration.label
-            .foregroundStyle(palette.label)
-            .frame(width: 20, height: 20)
+            .font(
+                isWindowControl
+                    ? KeyboardDesign.Typography.windowIcon : KeyboardDesign.Typography.titlebarIcon
+            )
+            .imageScale(isCompact ? .small : .medium)
+            .frame(minWidth: isCompact ? 17 : 22, maxWidth: size)
+            .frame(height: size)
             .background {
-                KeycapShape(cornerRadius: corners.radius)
-                    .fill(palette.keyFill)
-                    .opacity(isEnabled && isHovered ? 1 : 0)
+                Circle()
+                    .fill(palette.label.opacity(backgroundOpacity))
+                    .frame(maxWidth: isWindowControl ? 19 : 24)
+                    .padding(.horizontal, 1)
             }
-            .opacity(configuration.isPressed ? 0.65 : 1)
+            .opacity(isEnabled ? 1 : 0.4)
             .contentShape(.rect)
             .onHover { isHovered = $0 }
     }
-}
 
-// MARK: - TitlebarButtonStyle
-struct TitlebarButtonStyle: ButtonStyle {
-    // MARK: - Body
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .buttonStyle(.plain)
-            .frame(height: AppConstants.titlebarHeight)
-            .padding(.horizontal, 8)
-            .contentShape(.rect)
-            .scaleEffect(configuration.isPressed ? 0.9 : 1)
-            .opacity(configuration.isPressed ? 0.75 : 1)
+    // MARK: - Feedback
+    private var backgroundOpacity: Double {
+        if configuration.isPressed { return 0.24 }
+        if isEnabled && isHovered { return 0.16 }
+        return isWindowControl ? 0.09 : 0
     }
 }
 

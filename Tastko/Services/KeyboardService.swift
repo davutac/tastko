@@ -28,10 +28,14 @@ final class KeyboardService {
     @ObservationIgnored private let synthesizer: KeyEventSynthesizer
     @ObservationIgnored private let targetResolver: any KeyboardTargetResolving
     @ObservationIgnored private let eventPoster: any KeyboardEventPosting
+    @ObservationIgnored private let keyLabels: KeyboardLayoutTranslator?
     @ObservationIgnored private let systemControlPerformer: any SystemControlPerforming
+    @ObservationIgnored private var systemPresses:
+        [KeyPress: (control: SystemControl, flags: KeyModifiers)] = [:]
     @ObservationIgnored private let canPostEvents: () -> Bool
     @ObservationIgnored private let toggleSystemCapsLock: @MainActor () throws -> Bool
     @ObservationIgnored private var lockScreenInputEnabled = false
+    @ObservationIgnored private var externalModifiers: ExternalModifierBridge?
 
     // MARK: - Initialization
     convenience init() {
@@ -41,8 +45,12 @@ final class KeyboardService {
             canPostEvents: {
                 (getuid() != 0 || LoginWindowSession.isActive) && CGPreflightPostEventAccess()
             },
-            physicalKeyboard: .shared
+            physicalKeyboard: .shared,
+            keyLabels: KeyboardLanguageService.shared.keyLabels
         )
+        externalModifiers = ExternalModifierBridge { [weak self] in
+            self?.releaseLatchedModifiers()
+        }
     }
 
     init(
@@ -51,10 +59,15 @@ final class KeyboardService {
         systemControlPerformer: any SystemControlPerforming = MacOSSystemControlPerformer(),
         canPostEvents: @escaping () -> Bool = { CGPreflightPostEventAccess() },
         physicalKeyboard: PhysicalKeyboardState? = nil,
+        keyLabels: KeyboardLayoutTranslator? = nil,
         toggleSystemCapsLock: @escaping @MainActor () throws -> Bool = SystemCapsLock.toggle
     ) {
         let physicalKeyboard = physicalKeyboard ?? PhysicalKeyboardState()
         self.physicalKeyboard = physicalKeyboard
+        self.keyLabels = keyLabels
+        if let keyLabels {
+            physicalKeyboard.onExternalInput = { [weak keyLabels] in keyLabels?.resetComposition() }
+        }
         self.synthesizer = KeyEventSynthesizer(poster: eventPoster) {
             physicalKeyboard.modifierFlags
         }
@@ -69,10 +82,12 @@ final class KeyboardService {
     /// One-shot modifiers that apply to the next key.
     var latchedModifiers: Set<ModifierKey> { synthesizer.latchedModifiers }
 
-    /// Modifiers held physically, plus Fn while Tastko holds it.
+    /// Persistent selections, including Fn, shown separately from one-shot keys.
+    var lockedModifiers: Set<ModifierKey> { synthesizer.lockedModifiers }
+
+    /// Includes physical keys and modifiers actively held for a key or macro.
     var heldModifiers: Set<ModifierKey> {
-        let physical = physicalKeyboard.modifiers
-        return synthesizer.isFunctionHeld ? physical.union([.function]) : physical
+        physicalKeyboard.modifiers.union(synthesizer.heldModifiers)
     }
 
     var effectiveModifiers: Set<ModifierKey> {
@@ -96,7 +111,9 @@ final class KeyboardService {
     func tap(_ stroke: KeyStroke) throws -> KeyboardDeliveryReceipt {
         if stroke.key == .capsLock { return try toggleCapsLock() }
         return try deliverInput {
+            try checkSystemControl(stroke.key)
             notifyPreparingInput()
+            reserveLatchedModifiers()
             try synthesizer.tap(stroke)
             notifyPosted(stroke)
             return .systemKeyEvent(summary: "key(\(stroke.key))")
@@ -107,7 +124,9 @@ final class KeyboardService {
     func beginPress(_ stroke: KeyStroke) throws -> KeyPress {
         var press: KeyPress?
         try deliverInput {
+            try checkSystemControl(stroke.key)
             notifyPreparingInput()
+            reserveLatchedModifiers()
             press = try synthesizer.beginPress(stroke)
             notifyPosted(stroke)
             return .systemKeyEvent(summary: "key(\(stroke.key)) pressed")
@@ -121,6 +140,15 @@ final class KeyboardService {
     func repeatPress(_ press: KeyPress, modifiers: KeyModifiers? = nil) throws {
         do {
             try checkLockScreenInput()
+            if let held = systemPresses[press] {
+                guard !isScreenLocked, held.control.isRepeatable else { return }
+                try systemControlPerformer.send(
+                    held.control,
+                    phase: .autoRepeat,
+                    modifiers: held.flags
+                )
+                return
+            }
             notifyPreparingInput()
             if let stroke = try synthesizer.repeatPress(press, modifiers: modifiers) {
                 notifyPosted(stroke)
@@ -130,19 +158,36 @@ final class KeyboardService {
     }
 
     func endPress(_ press: KeyPress, modifiers: KeyModifiers? = nil) throws {
-        guard synthesizer.isHolding(press) else { return }
+        guard synthesizer.isHolding(press) || systemPresses[press] != nil else { return }
         try deliver {
-            try synthesizer.endPress(press, modifiers: modifiers)
+            if let held = systemPresses[press] {
+                try systemControlPerformer.send(held.control, phase: .up, modifiers: held.flags)
+                systemPresses[press] = nil
+            }
+            else {
+                try synthesizer.endPress(press, modifiers: modifiers)
+            }
             return .systemKeyEvent(summary: "key released")
         }
     }
 
     /// Releases every held key and invalidates the current input session.
     func cancelPresses() {
+        keyLabels?.resetComposition()
         inputSession = UUID()
-        guard synthesizer.hasPresses else { return }
+        guard synthesizer.hasPresses || !systemPresses.isEmpty else { return }
         _ = try? deliver {
-            try synthesizer.endAllPresses()
+            var failure: (any Error)?
+            do { try synthesizer.endAllPresses() }
+            catch { failure = error }
+            for (press, held) in systemPresses {
+                do {
+                    try systemControlPerformer.send(held.control, phase: .up, modifiers: held.flags)
+                    systemPresses[press] = nil
+                }
+                catch { failure = failure ?? error }
+            }
+            if let failure { throw failure }
             return .systemKeyEvent(summary: "held keys released")
         }
     }
@@ -150,38 +195,45 @@ final class KeyboardService {
     // MARK: - Modifier Keys
     /// Latches a one-shot modifier for the next key, or releases its latch.
     @discardableResult
-    func toggleLatch(_ modifier: ModifierKey) throws -> KeyboardDeliveryReceipt {
-        if modifier == .function { return try toggleFunction() }
+    func toggleLatch(_ modifier: ModifierKey, lockIfLatched: Bool = false) throws
+        -> KeyboardDeliveryReceipt
+    {
         return try deliverInput {
-            try synthesizer.toggleLatch(modifier)
+            try synthesizer.toggleLatch(modifier, lockIfLatched: lockIfLatched)
             return .modifierState(summary: "modifier(\(modifier) toggled)")
         }
     }
 
+    // MARK: - Modifier Lock
+    @discardableResult
+    func toggleLock(_ modifier: ModifierKey) throws -> KeyboardDeliveryReceipt {
+        try deliverInput {
+            try synthesizer.toggleLock(modifier)
+            return .modifierState(summary: "modifier(\(modifier) lock toggled)")
+        }
+    }
+
+    // MARK: - Momentary Modifiers
+    func beginModifier(_ modifier: ModifierKey) throws -> KeyPress {
+        var press: KeyPress?
+        try deliverInput {
+            press = try synthesizer.beginModifier(modifier)
+            return .modifierState(summary: "modifier(\(modifier) held)")
+        }
+        guard let press else { throw KeyboardServiceError.eventCreationFailed }
+        return press
+    }
+
+    // MARK: - Tap Modifier
     @discardableResult
     func tapModifier(_ modifier: ModifierKey) throws -> KeyboardDeliveryReceipt {
-        if modifier == .function { return try toggleFunction() }
         return try deliverInput {
             try synthesizer.tapModifier(modifier)
             return .systemKeyEvent(summary: "modifier(\(modifier))")
         }
     }
 
-    /// Holds Fn down across keys, or releases Tastko's hold.
-    @discardableResult
-    func toggleFunction() throws -> KeyboardDeliveryReceipt {
-        if synthesizer.modifiers.isFunctionHeld {
-            return try deliver {
-                try synthesizer.releaseFunction()
-                return .systemKeyEvent(summary: "Fn released")
-            }
-        }
-        return try deliverInput {
-            try synthesizer.pressFunction()
-            return .systemKeyEvent(summary: "Fn pressed")
-        }
-    }
-
+    // MARK: - Caps Lock
     @discardableResult
     func toggleCapsLock() throws -> KeyboardDeliveryReceipt {
         try deliverInput {
@@ -197,30 +249,52 @@ final class KeyboardService {
     func releaseLatchedModifiers() {
         do { try synthesizer.releaseModifiers() }
         catch { _ = recordFailure(error) }
+        syncExternalModifiers()
     }
 
-    /// Releases held keys, latched modifiers, and Fn. Failures are recorded, not thrown.
+    // MARK: - Release All
+    /// Releases held keys, latched modifiers, and locks. Failures are recorded, not thrown.
     func releaseAll() {
         cancelPresses()
-        do { try synthesizer.releaseModifiers() }
+        do { try synthesizer.releaseModifiers(includingLocks: true) }
         catch { _ = recordFailure(error) }
-        if synthesizer.modifiers.isFunctionHeld { _ = try? toggleFunction() }
+        externalModifiers?.reset()
     }
 
     // MARK: - Text
     /// Types text into the focused element and consumes latched modifiers.
     @discardableResult
     func type(_ text: String) throws -> KeyboardDeliveryReceipt {
+        try type(text, mixedMacroProcess: nil)
+    }
+
+    // MARK: - Ordered Macro Text
+    @discardableResult
+    private func type(_ text: String, mixedMacroProcess: pid_t?) throws -> KeyboardDeliveryReceipt {
         guard !text.isEmpty else { return recordSuccess(.noOperation(summary: "empty text")) }
         return try deliverInput {
+            keyLabels?.resetComposition()
             if isScreenLocked {
                 try eventPoster.postTextToSystemFocus(text)
                 try synthesizer.releaseModifiers()
                 return .systemKeyEvent(summary: "Input submitted to system focus")
             }
             let target = try targetResolver.focusedKeyboardTarget()
+            if let mixedMacroProcess, mixedMacroProcess != target.processIdentifier {
+                throw KeyboardServiceError.deliveryFailed(
+                    "The application changed during the macro."
+                )
+            }
             typingObserver?.prepareForInput()
-            try eventPoster.postText(text, to: target)
+            reserveLatchedModifiers()
+            // Posting a literal directly to a process can overtake a preceding
+            // keystroke. Keep mixed recordings on the same ordered event stream.
+            if mixedMacroProcess != nil {
+                try eventPoster.postTextToSystemFocus(text)
+            }
+            else {
+                try eventPoster.postText(text, to: target)
+            }
             typingObserver?.didPostText(text)
             try synthesizer.releaseModifiers()
             return KeyboardDeliveryReceipt(
@@ -242,6 +316,8 @@ final class KeyboardService {
             guard !isScreenLocked else {
                 throw KeyboardServiceError.deliveryFailed("Predictions are paused while locked.")
             }
+            keyLabels?.resetComposition()
+            if count > 0 || !text.isEmpty { reserveLatchedModifiers() }
             if count > 0 {
                 typingObserver?.resetTypingSession()
                 try eventPoster.replacePrefix(count, with: text, to: target)
@@ -251,6 +327,7 @@ final class KeyboardService {
                 try eventPoster.postText(text, to: target)
                 typingObserver?.didPostText(text)
             }
+            if count > 0 || !text.isEmpty { try synthesizer.releaseModifiers() }
             return KeyboardDeliveryReceipt(
                 method: .textEvent,
                 target: target,
@@ -261,13 +338,30 @@ final class KeyboardService {
 
     // MARK: - System Controls
     @discardableResult
-    func perform(_ control: SystemControl) async throws -> KeyboardDeliveryReceipt {
-        do {
+    func perform(_ control: SystemControl) throws -> KeyboardDeliveryReceipt {
+        let press = try beginSystemControl(control)
+        try endPress(press)
+        return recordSuccess(.systemKeyEvent(summary: "system control \(control.rawValue)"))
+    }
+
+    // MARK: - Held System Controls
+    func beginSystemControl(_ control: SystemControl) throws -> KeyPress {
+        let press = KeyPress()
+        try deliver {
+            guard !isScreenLocked else {
+                throw KeyboardServiceError.deliveryFailed(
+                    "System controls are paused while locked."
+                )
+            }
+            keyLabels?.resetComposition()
+            let flags = modifierFlags.intersection([.command, .control, .shift, .option])
+            reserveLatchedModifiers()
             try synthesizer.releaseModifiers()
-            try await systemControlPerformer.perform(control)
-            return recordSuccess(.systemKeyEvent(summary: "system control \(control.rawValue)"))
+            try systemControlPerformer.send(control, phase: .down, modifiers: flags)
+            systemPresses[press] = (control, flags)
+            return .systemKeyEvent(summary: "system control \(control.rawValue) pressed")
         }
-        catch { throw recordFailure(error) }
+        return press
     }
 
     // MARK: - Lock-Screen Input
@@ -275,6 +369,7 @@ final class KeyboardService {
         guard isScreenLocked != locked || lockScreenInputEnabled != allowsInput else { return }
         lastError = nil
         releaseAll()
+        eventPoster.setLockScreenDelivery(locked)
         isScreenLocked = locked
         lockScreenInputEnabled = allowsInput
         physicalKeyboard.reset()
@@ -283,6 +378,15 @@ final class KeyboardService {
         lastReceipt = nil
     }
 
+    // MARK: - Raw System Keys
+    /// A recorded virtual key can represent the same control as an ActionSystem button.
+    private func checkSystemControl(_ key: Key) throws {
+        if isScreenLocked && key.isSystemControl {
+            throw KeyboardServiceError.deliveryFailed("System controls are paused while locked.")
+        }
+    }
+
+    // MARK: - Lock-Screen Permission
     private func checkLockScreenInput() throws {
         guard isScreenLocked else { return }
         guard lockScreenInputEnabled else {
@@ -301,10 +405,29 @@ final class KeyboardService {
     }
 
     private func notifyPosted(_ stroke: KeyStroke) {
-        if !isScreenLocked { typingObserver?.didPostKey(stroke) }
+        guard !isScreenLocked else { return }
+        keyLabels?.didPost(stroke)
+        typingObserver?.didPostKey(stroke)
+    }
+
+    // MARK: - One-Shot Ownership
+    private func reserveLatchedModifiers() {
+        guard !isScreenLocked, !synthesizer.latchedModifiers.isEmpty else { return }
+        // The on-screen action owns the latch before it posts. Disable the
+        // outside hook before queuing the key down, while keeping locks active.
+        // Recording success or failure reconciles the actual remaining state.
+        externalModifiers?.update(latched: [], held: synthesizer.externalHeldFlags)
     }
 
     // MARK: - Delivery Recording
+    private func syncExternalModifiers() {
+        guard let externalModifiers, !isScreenLocked else { return }
+        externalModifiers.update(
+            latched: synthesizer.modifiers.latched.flags,
+            held: synthesizer.externalHeldFlags
+        )
+    }
+
     /// Runs new input after the lock-screen check and records the outcome.
     @discardableResult
     private func deliverInput(
@@ -327,6 +450,7 @@ final class KeyboardService {
     }
 
     private func recordSuccess(_ receipt: KeyboardDeliveryReceipt) -> KeyboardDeliveryReceipt {
+        syncExternalModifiers()
         if lastError != nil { lastError = nil }
         guard !isScreenLocked else {
             if lastReceipt != nil { lastReceipt = nil }
@@ -341,10 +465,121 @@ final class KeyboardService {
     }
 
     private func recordFailure(_ error: any Error) -> KeyboardServiceError {
+        syncExternalModifiers()
+        keyLabels?.resetComposition()
         typingObserver?.resetTypingSession()
         let serviceError = KeyboardServiceError(error)
         if lastError != serviceError { lastError = serviceError }
         return serviceError
+    }
+}
+
+// MARK: - KeyboardMacroPress
+@MainActor
+final class KeyboardMacroPress {
+    fileprivate enum Part {
+        case press(KeyPress, KeyModifiers?)
+        case text(String)
+    }
+
+    fileprivate var parts: [Part] = []
+    fileprivate let session: UUID
+    fileprivate var mixedMacroProcess: pid_t?
+    fileprivate var hasEnded = false
+
+    // MARK: - Initialization
+    fileprivate init(session: UUID) {
+        self.session = session
+    }
+}
+
+// MARK: - Panel Editor Macros
+extension KeyboardService {
+    // MARK: - Macro Activation
+    /// Activate all events in order. Only unmodified strokes use the keyboard's current
+    /// selection. Explicit modifier events in the recording stay down through the group.
+    func beginMacro(_ steps: [KeyMacroStep]) throws -> KeyboardMacroPress {
+        let group = KeyboardMacroPress(session: inputSession)
+        var recorded: KeyModifiers = []
+        let selection = modifierFlags
+        do {
+            guard !isScreenLocked, !steps.isEmpty else {
+                throw KeyboardServiceError.deliveryFailed("This keyboard macro is unavailable.")
+            }
+            let containsText = steps.contains {
+                if case .text = $0 {
+                    true
+                }
+                else {
+                    false
+                }
+            }
+            let containsKey = steps.contains {
+                if case .key = $0 {
+                    true
+                }
+                else {
+                    false
+                }
+            }
+            if containsText && containsKey {
+                // Reject a secure or unavailable target before sending even the first key.
+                group.mixedMacroProcess = try targetResolver.focusedKeyboardTarget()
+                    .processIdentifier
+            }
+            for step in steps {
+                switch step {
+                case .key(let stroke):
+                    if let modifier = stroke.key.modifierKey {
+                        group.parts.append(.press(try beginModifier(modifier), nil))
+                        recorded.formUnion(modifier.modifiers)
+                    }
+                    else if stroke.key == .capsLock {
+                        try toggleCapsLock()
+                    }
+                    else {
+                        let flags = (stroke.modifiers.isEmpty ? selection : stroke.modifiers)
+                            .union(recorded)
+                        let key = KeyStroke(stroke.key, modifiers: flags).applyingFunctionLayer
+                        group.parts.append(.press(try beginPress(key), flags))
+                    }
+                case .text(let text):
+                    try type(text, mixedMacroProcess: group.mixedMacroProcess)
+                    group.parts.append(.text(text))
+                }
+            }
+            return group
+        }
+        catch {
+            try? endMacro(group)
+            throw recordFailure(error)
+        }
+    }
+
+    // MARK: - Macro Repeat
+    func repeatMacro(_ group: KeyboardMacroPress) throws {
+        guard !group.hasEnded, group.session == inputSession, !isScreenLocked else { return }
+        for part in group.parts {
+            switch part {
+            case .press(let press, let flags):
+                if let flags { try repeatPress(press, modifiers: flags) }
+            case .text(let text):
+                try type(text, mixedMacroProcess: group.mixedMacroProcess)
+            }
+        }
+    }
+
+    // MARK: - Macro Release
+    /// Panel Editor deactivates in the same order as activation. Continue after a failed
+    /// key up so a single posting failure can't strand all subsequent keys.
+    func endMacro(_ group: KeyboardMacroPress) throws {
+        group.hasEnded = true
+        var failure: (any Error)?
+        for case .press(let press, let flags) in group.parts {
+            do { try endPress(press, modifiers: flags) }
+            catch { failure = failure ?? error }
+        }
+        if let failure { throw recordFailure(failure) }
     }
 }
 

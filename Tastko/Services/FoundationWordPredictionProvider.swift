@@ -56,7 +56,8 @@ final class FoundationWordPredictionProvider: ModelWordPredicting {
     // MARK: - Availability
     private func currentAvailability() -> SystemLanguageModel.Availability {
         let now = ContinuousClock.now
-        if let cachedAvailability, cachedAvailability.checkedAt.duration(to: now) < Self.availabilityTTL
+        if let cachedAvailability,
+            cachedAvailability.checkedAt.duration(to: now) < Self.availabilityTTL
         {
             return cachedAvailability.value
         }

@@ -6,10 +6,11 @@ import Testing
 struct ModifierLedgerTests {
     // MARK: - Flags
     @Test func flagsCombinePhysicalFnAndPressedModifiers() {
-        let ledger = ModifierLedger()
+        var ledger = ModifierLedger()
             .pressing(.leftCommand)
             .pressing(.rightShift)
-            .holdingFunction(true)
+            .pressing(.function)
+        ledger.lock(.function)
         #expect(ledger.flags(physical: [.capsLock]) == [.command, .shift, .function, .capsLock])
         #expect(ledger.heldFlags(physical: [.option]) == [.option, .function])
     }
@@ -18,7 +19,7 @@ struct ModifierLedgerTests {
         let ledger = ModifierLedger().pressing(.leftShift)
         #expect(ledger.pressing(.leftCommand).flags(physical: []) == [.shift, .command])
         #expect(ledger.releasing(.leftShift).flags(physical: []) == [])
-        #expect(ledger.holdingFunction(true).holdingFunction(false) == ledger)
+        #expect(ledger.pressing(.function).releasing(.function) == ledger)
     }
 
     @Test func pressingTwiceKeepsOneEntryInPressOrder() {
@@ -31,11 +32,12 @@ struct ModifierLedgerTests {
 
     // MARK: - Engagement
     @Test func modifierIsEngagedWhenPressedOrItsFlagIsHeld() {
-        let ledger = ModifierLedger().pressing(.leftShift).holdingFunction(true)
+        let ledger = ModifierLedger().pressing(.leftShift).pressing(.function)
         #expect(ledger.isEngaged(.leftShift, physical: []))
         #expect(ledger.isEngaged(.leftOption, physical: [.option]))
         #expect(ledger.isEngaged(.function, physical: []))
         #expect(!ledger.isEngaged(.leftCommand, physical: [.shift]))
+        #expect(ledger.isEngaged(.rightShift, physical: []))
     }
 
     // MARK: - Latches
