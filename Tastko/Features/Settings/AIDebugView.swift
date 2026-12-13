@@ -4,7 +4,8 @@
     // MARK: - AI Debug View
     struct AIDebugView: View {
         let service: AIProviderService
-        @State private var prompt = ""
+        @Binding var prompt: String
+        let showProviderSettings: () -> Void
         @State private var output = ""
         @State private var error: String?
         @State private var resultSummary: String?
@@ -18,32 +19,49 @@
 
         // MARK: - Body
         var body: some View {
-            VStack(alignment: .leading) {
-                Label(
-                    selected.map {
-                        "\($0.provider.name) · \($0.modelID ?? "Choose a model") · \($0.optionID ?? "Default")"
-                    } ?? "AI is off. Select a provider in AI Providers.",
-                    systemImage: selected == nil ? "power" : "cpu"
-                )
-                .font(.callout)
-                .foregroundStyle(.secondary)
-                .accessibilityIdentifier("ai.debug.selection")
+            VStack(alignment: .leading, spacing: 14) {
+                HStack {
+                    Label(
+                        selected.map {
+                            "\($0.provider.name) · \($0.modelID ?? "Choose a model") · \($0.optionID ?? "Default")"
+                        } ?? "No AI provider selected",
+                        systemImage: selected == nil ? "power" : "cpu"
+                    )
+                    .foregroundStyle(.secondary)
+                    .accessibilityIdentifier("ai.debug.selection")
+                    Spacer()
+                    Button("Predictions & AI…", action: showProviderSettings)
+                        .disabled(task != nil)
+                }
 
                 HStack(alignment: .top) {
                     GroupBox("Input") {
                         TextEditor(text: $prompt)
                             .font(.body)
+                            .scrollContentBackground(.hidden)
+                            .overlay(alignment: .topLeading) {
+                                if prompt.isEmpty {
+                                    Text("Enter a test prompt…")
+                                        .foregroundStyle(.secondary)
+                                        .padding(.leading, 5)
+                                        .allowsHitTesting(false)
+                                        .accessibilityHidden(true)
+                                }
+                            }
+                            .padding(8)
+                            .accessibilityLabel("Input")
                             .frame(maxHeight: .infinity)
                             .accessibilityIdentifier("ai.debug.input")
                     }
                     GroupBox("Output") {
                         ScrollView {
-                            Text(output.isEmpty ? "No output yet" : output)
+                            Text(output.isEmpty ? "Generated text appears here." : output)
                                 .font(.body)
                                 .textSelection(.enabled)
                                 .foregroundStyle(output.isEmpty ? Color.secondary : Color.primary)
                                 .frame(maxWidth: .infinity, alignment: .leading)
-                                .padding()
+                                .padding(.horizontal, 13)
+                                .padding(.vertical, 8)
                                 .accessibilityIdentifier("ai.debug.output")
                         }
                         .frame(maxHeight: .infinity)
@@ -52,20 +70,6 @@
                 .frame(maxHeight: .infinity)
 
                 HStack {
-                    Button("Generate", systemImage: "arrow.up", action: generate)
-                        .keyboardShortcut(.return, modifiers: .command)
-                        .disabled(
-                            task != nil || selected == nil
-                                || prompt.trimmingCharacters(in: .whitespacesAndNewlines)
-                                    .isEmpty
-                        )
-                        .accessibilityIdentifier("ai.debug.generate")
-                    if task != nil {
-                        Button("Cancel") { task?.cancel() }
-                            .accessibilityIdentifier("ai.debug.cancel")
-                        ProgressView().controlSize(.small)
-                    }
-                    Spacer()
                     if let elapsed {
                         Label(
                             "\(elapsed, format: .number.precision(.fractionLength(2))) s",
@@ -74,6 +78,21 @@
                         .monospacedDigit()
                         .foregroundStyle(.secondary)
                     }
+                    Spacer()
+                    if task != nil {
+                        ProgressView().controlSize(.small)
+                        Button("Cancel") { task?.cancel() }
+                            .accessibilityIdentifier("ai.debug.cancel")
+                    }
+                    Button("Generate", systemImage: "arrow.up", action: generate)
+                        .buttonStyle(.borderedProminent)
+                        .keyboardShortcut(.return, modifiers: .command)
+                        .disabled(
+                            task != nil || selected == nil
+                                || prompt.trimmingCharacters(in: .whitespacesAndNewlines)
+                                    .isEmpty
+                        )
+                        .accessibilityIdentifier("ai.debug.generate")
                 }
                 if let resultSummary {
                     Text(resultSummary)

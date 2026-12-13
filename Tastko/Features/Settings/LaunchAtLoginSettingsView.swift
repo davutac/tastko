@@ -12,22 +12,26 @@ struct LaunchAtLoginSettingsView: View {
 
     // MARK: - Body
     var body: some View {
-        Section("Startup") {
-            Toggle(
-                "Open Tastko at login",
+        Group {
+            SettingsToggleRow(
+                title: "Open Tastko at login",
                 isOn: Binding(
                     get: { status == .enabled || status == .requiresApproval },
                     set: setEnabled
                 )
-            )
+            ) {
+                if let statusMessage {
+                    Text(statusMessage)
+                        .accessibilityIdentifier("launch-at-login-status")
+                }
+            }
             .disabled(isUpdating)
             .accessibilityIdentifier("launch-at-login")
-
-            if let statusMessage {
-                Text(statusMessage)
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
-                    .accessibilityIdentifier("launch-at-login-status")
+            .onAppear(perform: refreshStatus)
+            .onReceive(
+                NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)
+            ) { _ in
+                refreshStatus()
             }
 
             if preloginInstalled {
@@ -49,12 +53,6 @@ struct LaunchAtLoginSettingsView: View {
                     .font(.callout)
                     .foregroundStyle(.red)
             }
-        }
-        .onAppear(perform: refreshStatus)
-        .onReceive(
-            NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)
-        ) { _ in
-            refreshStatus()
         }
     }
 
@@ -85,6 +83,7 @@ struct LaunchAtLoginSettingsView: View {
         }
     }
 
+    // MARK: - Refresh Status
     private func refreshStatus() {
         status = SMAppService.mainApp.status
         preloginInstalled = FileManager.default.fileExists(
@@ -99,7 +98,7 @@ struct LaunchAtLoginSettingsView: View {
         switch status {
         case .enabled, .notRegistered: nil
         case .requiresApproval: "Allow Tastko in macOS Login Items to finish enabling startup."
-        case .notFound: "macOS could not find this app's login item. Try enabling it again."
+        case .notFound: "macOS couldn’t find the login item. Try turning this on again."
         @unknown default: "Login-item status is unavailable."
         }
     }

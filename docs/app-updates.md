@@ -4,7 +4,7 @@ Tastko uses Sparkle 2.9.6 for updates outside the Mac App Store.
 
 ## In the app
 
-- Use **Check for Updates…** in the menu bar menu, the application menu, or **Settings → Updates**.
+- Use **Check for Updates…** in the menu bar menu, the application menu, or **Settings → General → Startup & Updates**.
 - Sparkle asks permission to check automatically, normally on the second launch. Its default interval is 24 hours. The Settings toggle uses Sparkle's own persisted preference.
 - When a scheduled check finds an update, a blue download button appears immediately to the left of the keyboard's accessibility icon. Clicking it opens Sparkle's download/install flow, or brings the current update progress into focus. The button clears when that update session finishes, including dismissal or skipping.
 - Scheduled update reminders use the button without taking focus from the app being typed into. The button is disabled while the screen is locked.

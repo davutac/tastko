@@ -1,6 +1,6 @@
 # Experimental lock-screen keyboard display
 
-Settings → Experimental → **Show keyboard on lock screen** enables an experimental display path for the existing Tastko keyboard. It defaults off. Turning it off detaches the keyboard from the private display space. The keyboard remains nonactivating and keeps its existing geometry policy.
+Settings → Advanced → **Show keyboard on lock screen** enables an experimental display path for the existing Tastko keyboard. It defaults off. Turning it off detaches the keyboard from the private display space. The keyboard remains nonactivating and keeps its existing geometry policy.
 
 Enabling the option checks attachment and restoration while unlocked. On a screen-lock notification, Tastko shows the expanded keyboard, attaches it to its own private display space, and pauses pointer auto-hide and text predictions. The expanded keyboard stays visible: Close, Minimize, menu hide, hot-corner toggles, and native window hide/miniaturize/close actions cannot dismiss it while locked. The keyboard remains interactive, including normal keys, modifiers, Delete, language selection, and function-toolbar row toggling. Unlock restores the previous expanded/minimized and visible/hidden state, then restarts pointer monitoring with the user's existing preferences.
 

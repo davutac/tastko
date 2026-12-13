@@ -17,7 +17,7 @@ nonisolated struct KeyboardTheme: Identifiable, Sendable {
 
         var title: String {
             switch self {
-            case .tastko: "Tastko"
+            case .tastko: "Built-In"
             case .community: "Community"
             }
         }

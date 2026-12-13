@@ -12,37 +12,35 @@ struct ButtonSoundSettingsView: View {
 
     // MARK: - Body
     var body: some View {
-        Section("Sounds") {
-            Picker("Button sound", selection: $buttonSound) {
-                Text(ButtonSound.none.title).tag(ButtonSound.none)
-                Text(ButtonSound.keyClick.title).tag(ButtonSound.keyClick)
-
-                Section("Mechanical switches") {
-                    ForEach(ButtonSound.mechanicalSwitches, id: \.self) { sound in
-                        Text(sound.title).tag(sound)
+        Section(SettingsSection.sounds.rawValue) {
+            LabeledContent("Key sound") {
+                HStack {
+                    soundPicker
+                        .labelsHidden()
+                    Button("Preview sound", systemImage: "play.fill") {
+                        soundService.play(.keyPress)
                     }
-                }
-
-                if customButtonSound != nil {
-                    Section {
-                        Text(ButtonSound.custom.title).tag(ButtonSound.custom)
-                    }
+                    .labelStyle(.iconOnly)
+                    .help("Preview sound")
+                    .disabled(buttonSound == .none)
+                    .accessibilityIdentifier("settings.preview-sound")
                 }
             }
-
-            if buttonSound == .custom, let customButtonSound {
-                LabeledContent("Sound file", value: customButtonSound.displayName)
-            }
-
-            HStack {
-                Button("Choose sound file…", systemImage: "folder") {
+            LabeledContent {
+                Button("Choose Sound File…") {
                     isChoosingFile = true
                 }
-
-                Button("Preview sound", systemImage: "speaker.wave.2") {
-                    soundService.play(.keyPress)
+            } label: {
+                Text("Custom sound")
+                if let customButtonSound {
+                    Text(customButtonSound.displayName)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                        .help(customButtonSound.displayName)
                 }
-                .disabled(buttonSound == .none)
+                else {
+                    Text("Choose an audio clip up to one second long.")
+                }
             }
         }
         .fileImporter(
@@ -60,6 +58,26 @@ struct ButtonSoundSettingsView: View {
             Button("OK", role: .cancel) { importError = nil }
         } message: {
             Text(importError ?? "Choose a different audio file.")
+        }
+    }
+
+    // MARK: - Sound Picker
+    private var soundPicker: some View {
+        Picker("Key sound", selection: $buttonSound) {
+            Text(ButtonSound.none.title).tag(ButtonSound.none)
+            Text(ButtonSound.keyClick.title).tag(ButtonSound.keyClick)
+
+            Section("Mechanical switches") {
+                ForEach(ButtonSound.mechanicalSwitches, id: \.self) { sound in
+                    Text(sound.title).tag(sound)
+                }
+            }
+
+            if customButtonSound != nil {
+                Section {
+                    Text(ButtonSound.custom.title).tag(ButtonSound.custom)
+                }
+            }
         }
     }
 

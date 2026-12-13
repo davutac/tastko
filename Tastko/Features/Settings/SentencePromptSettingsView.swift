@@ -4,73 +4,111 @@ import SwiftUI
 
 // MARK: - Sentence Prompt Settings
 struct SentencePromptSettingsView: View {
+    var revealPrompt = false
     @Default(.sentenceCompletionSystemPrompt) private var customPrompt
     @Environment(\.floatingWindowController) private var floatingWindowController
-
-    @State private var promptTokens: Int?
-    @State private var promptLimit = AppleCompletionBudget.instructionLimit(
-        for: SystemLanguageModel.default.contextSize
-    )
+    @State private var isExpanded = false
+    @State private var usage: (count: Int, limit: Int)?
+    @FocusState private var editorFocused: Bool
 
     // MARK: - Body
     var body: some View {
         Section {
-            TextField(
-                "Sentence completion system prompt",
-                text: $customPrompt,
-                prompt: Text(SentenceCompletionPrompt.instructions),
-                axis: .vertical
-            )
-            .font(.body)
-            .textFieldStyle(.plain)
-            .labelsHidden()
-            .fixedSize(horizontal: false, vertical: true)
-            .accessibilityLabel("Sentence completion system prompt")
-            .accessibilityHint("Leave empty to use the default prompt")
-            .accessibilityIdentifier("ai.sentence-system-prompt")
-
-            if let promptTokens {
-                Text("\(promptTokens) / \(promptLimit) prompt tokens")
-                    .font(.caption)
-                    .foregroundStyle(promptTokens > promptLimit ? Color.red : Color.secondary)
-                if promptTokens > promptLimit {
-                    Text("Shorten this prompt or reset to default to resume suggestions.")
-                        .font(.caption)
-                        .foregroundStyle(.red)
+            DisclosureGroup(isExpanded: $isExpanded) {
+                promptEditor
+            } label: {
+                HStack {
+                    Text(usesDefault ? "Default instructions" : "Custom instructions")
+                    Spacer()
+                    if let usage {
+                        Text("\(usage.count) / \(usage.limit) tokens")
+                            .monospacedDigit()
+                            .font(.callout)
+                            .foregroundStyle(
+                                usage.count > usage.limit ? Color.red : Color.secondary
+                            )
+                    }
                 }
             }
-
-            HStack {
-                Button("Use default as starting point") {
-                    customPrompt = SentenceCompletionPrompt.instructions
-                }
-                Spacer()
-                Button("Reset to default") { customPrompt = "" }
-                    .disabled(customPrompt.isEmpty)
+            .accessibilityIdentifier("ai.prompt-disclosure")
+            if let usage, usage.count > usage.limit {
+                Label(
+                    "Shorten the prompt or reset it to resume suggestions.",
+                    systemImage: "exclamationmark.triangle"
+                )
+                .font(.callout)
+                .foregroundStyle(.red)
             }
         } header: {
-            Text("Sentence completion prompt")
+            Text(SettingsSection.prompt.rawValue)
         } footer: {
-            Text(
-                "Leave empty to use the default prompt. Changes save automatically and apply to all AI providers. Completions must still preserve your typed text."
-            )
+            if isExpanded {
+                Text(
+                    "Changes save automatically. Leave this blank to use the default prompt. Completions always keep your original text."
+                )
+            }
+        }
+        .onChange(of: revealPrompt, initial: true) {
+            if revealPrompt { isExpanded = true }
         }
         .task(id: customPrompt) {
-            promptTokens = nil
+            usage = nil
             do {
                 try await Task.sleep(for: .milliseconds(250))
-                let model = SystemLanguageModel.default
-                let count = try await model.tokenCount(
-                    for: Instructions(SentenceCompletionPrompt.resolvedInstructions(customPrompt))
-                )
+                let result = try await Self.measure(customPrompt)
                 try Task.checkCancellation()
-                promptLimit = AppleCompletionBudget.instructionLimit(for: model.contextSize)
-                promptTokens = count
+                usage = result
             }
             catch {}
         }
         .onChange(of: customPrompt) {
             floatingWindowController.sentenceService?.instructionsDidChange()
         }
+    }
+
+    // MARK: - Prompt Editor
+    @ViewBuilder private var promptEditor: some View {
+        TextField(
+            "Sentence completion system prompt",
+            text: $customPrompt,
+            prompt: Text(SentenceCompletionPrompt.instructions),
+            axis: .vertical
+        )
+        .font(.body)
+        .textFieldStyle(.plain)
+        .labelsHidden()
+        .lineLimit(4...8)
+        .focused($editorFocused)
+        .accessibilityLabel("Sentence completion system prompt")
+        .accessibilityHint("Leave empty to use the default prompt")
+        .accessibilityIdentifier("ai.sentence-system-prompt")
+
+        HStack {
+            Spacer()
+            if usesDefault {
+                Button("Edit Default Prompt") {
+                    customPrompt = SentenceCompletionPrompt.instructions
+                    editorFocused = true
+                }
+            }
+            else {
+                Button("Reset to Default") { customPrompt = "" }
+            }
+        }
+    }
+
+    private var usesDefault: Bool {
+        customPrompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    // MARK: - Prompt Usage
+    @concurrent private static func measure(_ prompt: String) async throws -> (
+        count: Int, limit: Int
+    ) {
+        let model = SystemLanguageModel.default
+        let count = try await model.tokenCount(
+            for: Instructions(SentenceCompletionPrompt.resolvedInstructions(prompt))
+        )
+        return (count, AppleCompletionBudget.instructionLimit(for: model.contextSize))
     }
 }

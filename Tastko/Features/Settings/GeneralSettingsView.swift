@@ -2,7 +2,6 @@ import Defaults
 import SwiftUI
 
 // MARK: - General Settings
-@MainActor
 struct GeneralSettingsView: View {
     let updateService: AppUpdateService
     @Default(.floatingWindowMinimumScale) private var minimumScale
@@ -14,11 +13,15 @@ struct GeneralSettingsView: View {
     // MARK: - Body
     var body: some View {
         Form {
-            SettingsPaneHeader(pane: .general)
-            LaunchAtLoginSettingsView()
-            AppUpdateSettingsView(updateService: updateService)
             keyboardWindowSettings
+                .id(SettingsSection.window)
             hotCornerSettings
+                .id(SettingsSection.hotCorner)
+            Section(SettingsSection.app.rawValue) {
+                LaunchAtLoginSettingsView()
+                AppUpdateSettingsView(updateService: updateService)
+            }
+            .id(SettingsSection.app)
         }
         .formStyle(.grouped)
         .toggleStyle(.switch)
@@ -26,19 +29,7 @@ struct GeneralSettingsView: View {
 
     // MARK: - Keyboard Window
     private var keyboardWindowSettings: some View {
-        Section {
-            Toggle("Hide when the pointer is idle", isOn: $pointerAutoHideEnabled)
-            SettingsStepperRow(
-                title: "Hide after",
-                value: $pointerAutoHideDelay,
-                range: PointerVisibilityPolicy.inactivityDelayRange,
-                step: 5,
-                valueText: Text(
-                    "\(pointerAutoHideDelay, format: .number.precision(.fractionLength(0))) seconds"
-                )
-            )
-            .disabled(!pointerAutoHideEnabled)
-
+        Section(SettingsSection.window.rawValue) {
             SettingsStepperRow(
                 title: "Minimum keyboard scale",
                 value: minimumScaleBinding,
@@ -46,33 +37,42 @@ struct GeneralSettingsView: View {
                 step: 0.05,
                 valueText: Text(minimumScale, format: .percent.precision(.fractionLength(0)))
             )
-        } header: {
-            Text("Keyboard Window")
-        } footer: {
-            Text("Move the pointer to show a hidden keyboard again.")
+            SettingsToggleRow(title: "Hide when the pointer is idle", isOn: $pointerAutoHideEnabled)
+            {
+                Text("Move the pointer to show the keyboard again.")
+            }
+            .accessibilityIdentifier("settings.auto-hide")
+            SettingsStepperRow(
+                title: "Hide after",
+                value: $pointerAutoHideDelay,
+                range: PointerVisibilityPolicy.inactivityDelayRange,
+                step: 5,
+                valueText: Text("\(pointerAutoHideDelay, format: .number) s")
+            )
+            .disabled(!pointerAutoHideEnabled)
         }
     }
 
     // MARK: - Hot Corner
     private var hotCornerSettings: some View {
-        Section {
+        Section(SettingsSection.hotCorner.rawValue) {
+            HStack(spacing: 12) {
+                HotCornerPreview()
+                Text("Pause in the bottom-right corner of the screen to hide or show the keyboard.")
+                    .fixedSize(horizontal: false, vertical: true)
+            }
             SettingsStepperRow(
                 title: "Dwell time",
                 value: $hotCornerDwellDuration,
                 range: PointerVisibilityPolicy.cornerDwellRange,
                 step: 0.5,
-                valueText: Text(
-                    "\(hotCornerDwellDuration, format: .number.precision(.fractionLength(1))) seconds"
-                )
+                valueText: Text("\(hotCornerDwellDuration, format: .number) s"),
+                accessibilityTitle: "Hot corner dwell time"
             )
-        } header: {
-            Text("Hot Corner")
-        } footer: {
-            Text("Pause in the bottom-right corner of the screen to hide or show the keyboard.")
         }
     }
 
-    // MARK: - Bindings
+    // MARK: - Minimum Size
     private var minimumScaleRange: ClosedRange<Double> {
         let range = FloatingWindowDefaults.allowedMinimumKeyboardScaleRange
         return Double(range.lowerBound)...Double(range.upperBound)
@@ -89,5 +89,31 @@ struct GeneralSettingsView: View {
             )
             floatingWindowController.updateSettings()
         }
+    }
+}
+
+// MARK: - Hot Corner Preview
+private struct HotCornerPreview: View {
+    // MARK: - Body
+    var body: some View {
+        RoundedRectangle(cornerRadius: 5)
+            .fill(Color.accentColor.opacity(0.1))
+            .strokeBorder(.secondary.opacity(0.5), lineWidth: 1.5)
+            .frame(width: 48, height: 30)
+            .overlay(alignment: .bottomTrailing) {
+                Circle()
+                    .fill(Color.accentColor)
+                    .frame(width: 10, height: 10)
+                    .padding(3)
+                    .overlay {
+                        Image(systemName: "cursorarrow")
+                            .font(.system(size: 15, weight: .semibold))
+                            .offset(x: 5, y: 7)
+                    }
+            }
+            .padding(.trailing, 5)
+            .padding(.bottom, 5)
+            .environment(\.layoutDirection, .leftToRight)
+            .accessibilityHidden(true)
     }
 }

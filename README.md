@@ -20,6 +20,12 @@ Tastko opens with **Standard** if you have no custom keyboards. Click the layout
 
 Panel Editor is optional. To add a custom layout, choose **Open Panel Editor** from the layout menu, save a keyboard, then choose **Reload Panel Editor Profiles**. App-specific panels still appear when you switch to their associated apps.
 
+## Settings
+
+Open **Settings…** from Tastko’s menu bar icon. Press **⌘F** to search for a control, theme, or sound. Press **Return** to open the first result. Clearing the search keeps the current pane open.
+
+In **Appearance**, try themes, key styles, and corners on the keyboard preview. Use **Show Keyboard** in the toolbar to see your changes at full size. In **Predictions & AI**, turn on word suggestions and choose a provider for sentence completions. Choose **Off** to keep only word suggestions.
+
 ## Typing and shortcuts
 
 Click **Shift**, **Option**, **Control**, **Command** or **Fn** once to apply it to the next key. Combine modifiers by selecting them in sequence. Double-click a modifier to lock it, then click either side to release it. VoiceOver also offers **Lock modifier** and **Unlock modifier**.
