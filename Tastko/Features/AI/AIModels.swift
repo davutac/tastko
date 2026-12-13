@@ -74,7 +74,7 @@ nonisolated enum AIProviderError: Error, LocalizedError, Equatable, Sendable {
         switch self {
         case .noActiveProvider: "Choose an active AI provider in Settings."
         case .unavailableSelection:
-            "The selected model or option is unavailable. Review AI Providers in Settings."
+            "The selected model or option is unavailable. Review Predictions & AI in Settings."
         case .timeout: "The provider request timed out."
         case .cancelled: "The provider request was cancelled."
         case .invalidOutput: "The provider returned invalid structured output."

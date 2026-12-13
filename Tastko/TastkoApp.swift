@@ -14,6 +14,8 @@ struct TastkoApp: App {
         Settings {
             SettingsView(updateService: appDelegate.updateService, aiService: appDelegate.aiService)
         }
+        .defaultSize(width: 860, height: 640)
+        .windowResizability(.contentSize)
         .windowToolbarStyle(.unified)
         .commands {
             CommandGroup(after: .appInfo) {

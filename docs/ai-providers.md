@@ -1,6 +1,6 @@
 # AI providers
 
-Settings → AI Providers offers Apple Foundation Model and Off. Generation runs
+Settings → Predictions & AI → Sentence Completions offers Apple Foundation Model and Off. Generation runs
 on-device, without CLI executables, subprocesses, authentication, or provider servers.
 A saved legacy provider selection switches to Apple on startup; Off stays Off.
 
@@ -11,11 +11,11 @@ remain separate. Set the active provider to Off to disable sentence requests.
 
 ## Sentence completions
 
-Settings → AI Providers → Sentence completion prompt contains a multiline editor.
-Its placeholder shows the default instructions. Leave it empty (or whitespace-only)
-to use the default; any other text replaces the instructions for all providers.
+In Settings → Predictions & AI → Completion Prompt, expand the instructions to edit them.
+The placeholder shows the default instructions. Leave the field blank to use them.
+Any text other than whitespace replaces the instructions for all providers.
 Changes save automatically in the app's preferences and cancel pending completions.
-Use **Use default as starting point** to edit a copy, or **Reset to default** to clear
+Use **Edit Default Prompt** to edit a copy, or **Reset to Default** to clear
 the override. Response schemas and exact-prefix insertion checks remain enforced.
 
 Apple counts input tokens for every request and reuses the instruction and
@@ -73,7 +73,7 @@ system instructions are saved in preferences.
 
 ## Try a request in Debug
 
-Open Settings → AI Providers, select an active provider and model, then open **AI Debug**. Enter text and click **Generate**. The view shows the complete response, provider/model/options, elapsed time, and errors. **Cancel** stops the request. Navigating away cancels an in-flight request. AI Debug is excluded from Release builds.
+Open Settings → Predictions & AI, choose an active provider, then open **AI Debug**. Enter text and click **Generate** or press **⌘Return**. The view shows the complete response, provider, model, options, elapsed time, and errors. **Cancel** stops the request. Navigating away cancels an in-flight request. AI Debug is excluded from Release builds.
 
 Apple Foundation Model requests use the on-device model. Tastko does not save input or output.
 

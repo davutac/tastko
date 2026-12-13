@@ -20,17 +20,7 @@ struct AIProviderSettingsRow: View {
     // MARK: - Body
     var body: some View {
         Section {
-            LabeledContent("Status") {
-                HStack {
-                    if status.isRefreshing {
-                        ProgressView().controlSize(.mini)
-                    }
-                    Text(statusLabel)
-                        .foregroundStyle(.secondary)
-                        .multilineTextAlignment(.trailing)
-                        .textSelection(.enabled)
-                }
-            }
+            providerStatus
             if selection.modelID == nil
                 || selection.modelID == AppleFoundationModelProvider.modelID
             {
@@ -40,15 +30,8 @@ struct AIProviderSettingsRow: View {
             else {
                 modelPicker
             }
-            optionPicker
-            if model?.option == nil {
-                Text(
-                    model == nil
-                        ? "Reasoning options will appear when the system model is available."
-                        : "This system model does not support adjustable reasoning."
-                )
-                .font(.caption)
-                .foregroundStyle(.secondary)
+            if model?.option != nil || selection.optionID != nil {
+                optionPicker
             }
             if let error = status.error {
                 Text(error).foregroundStyle(.red).textSelection(.enabled)
@@ -57,37 +40,47 @@ struct AIProviderSettingsRow: View {
                 Text("Showing last successful model catalog.")
                     .font(.caption).foregroundStyle(.secondary)
             }
-            if let saved = selection.modelID, model == nil {
-                Text("Saved model \(saved) is unavailable. Choose a model to generate text.")
-                    .font(.callout).foregroundStyle(.orange)
+            if let saved = selection.modelID, model == nil, !status.isRefreshing,
+                saved != AppleFoundationModelProvider.modelID
+            {
+                Label(
+                    "Saved model \(saved) is unavailable. Choose a different model.",
+                    systemImage: "exclamationmark.triangle"
+                )
+                .font(.callout)
             }
-            configuration
         } header: {
-            HStack {
-                Image(systemName: "apple.intelligence")
-                    .frame(width: 16, height: 16)
-                    .accessibilityHidden(true)
-                Text(provider.name)
-            }
+            Text(SettingsSection.provider.rawValue)
         }
     }
 
-    // MARK: - Configuration
-    private var configuration: some View {
-        LabeledContent("Configuration") {
-            HStack {
-                if status.error != nil {
-                    Button("System Settings…") {
-                        NSWorkspace.shared.open(
-                            URL(filePath: "/System/Applications/System Settings.app")
-                        )
-                    }
-                }
-                Button("Refresh", systemImage: "arrow.clockwise") {
-                    Task { await service.refreshProvider(provider) }
-                }
-                .disabled(status.isRefreshing)
+    // MARK: - Provider Status
+    private var providerStatus: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "apple.intelligence")
+                .font(.title2)
+                .foregroundStyle(.purple)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(provider.name)
+                Text(status.isRefreshing ? "Checking availability…" : statusLabel)
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .textSelection(.enabled)
             }
+            Spacer()
+            if status.error != nil {
+                Button("System Settings…") {
+                    NSWorkspace.shared.open(
+                        URL(filePath: "/System/Applications/System Settings.app")
+                    )
+                }
+            }
+            Button("Refresh", systemImage: "arrow.clockwise") {
+                Task { await service.refreshProvider(provider) }
+            }
+            .disabled(status.isRefreshing)
+            .help("Refresh \(provider.name) availability")
         }
     }
 

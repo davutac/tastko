@@ -1,8 +1,10 @@
 import Defaults
 import SwiftUI
 
-// MARK: - AppearanceSettingsView
+// MARK: - Appearance Settings
 struct AppearanceSettingsView: View {
+    @Binding var page: SettingsSection
+    @Environment(\.colorScheme) private var colorScheme
     @Default(.keyboardTheme) private var themeID
     @Default(.keyboardAppearance) private var appearance
     @Default(.keycapStyle) private var keycapStyle
@@ -10,75 +12,124 @@ struct AppearanceSettingsView: View {
 
     // MARK: - Body
     var body: some View {
-        Form {
-            SettingsPaneHeader(pane: .appearance)
-
-            Section {
+        VStack(spacing: 0) {
+            VStack(spacing: 14) {
+                previewControls
                 KeyboardSettingsPreview()
                     .keyboardTheme()
-            }
+                    .accessibilityValue(
+                        "\(selectedTheme.name), \(keycapStyle.title), \(keycapCorners.title) corners"
+                    )
 
-            themeSettings
-            keySettings
+                Picker("Customize", selection: $page) {
+                    Text(SettingsSection.themes.rawValue).tag(SettingsSection.themes)
+                    Text(SettingsSection.keys.rawValue).tag(SettingsSection.keys)
+                }
+                .labelsHidden()
+                .pickerStyle(.segmented)
+                .accessibilityIdentifier("appearance.page")
+            }
+            .padding(.horizontal, 20)
+            .padding(.top, 16)
+            .padding(.bottom, 8)
+
+            ScrollView {
+                if page == .keys {
+                    keySettings
+                        .id(SettingsSection.keys)
+                }
+                else {
+                    themeSettings
+                        .id(SettingsSection.themes)
+                }
+            }
+            .contentMargins(.horizontal, 20, for: .scrollContent)
+            .contentMargins(.top, 12, for: .scrollContent)
+            .contentMargins(.bottom, 20, for: .scrollContent)
+            .id(page.rawValue)
         }
-        .formStyle(.grouped)
     }
 
-    // MARK: - Theme
+    // MARK: - Preview Controls
+    private var previewControls: some View {
+        HStack {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(selectedTheme.name)
+                    .font(.title3.weight(.semibold))
+                Text("\(keycapStyle.title) · \(keycapCorners.title) corners")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+            }
+            Spacer()
+            if selectedTheme.isAdaptive {
+                Picker("Color scheme", selection: $appearance) {
+                    ForEach(KeyboardAppearance.allCases) { mode in
+                        Text(mode.title).tag(mode)
+                    }
+                }
+                .labelsHidden()
+                .pickerStyle(.segmented)
+                .fixedSize()
+                .accessibilityIdentifier("appearance.color-scheme")
+            }
+            else {
+                Label(
+                    "\(selectedTheme.appearanceDescription) only",
+                    systemImage: selectedTheme.dark == nil ? "sun.max" : "moon"
+                )
+                .foregroundStyle(.secondary)
+                .help("Choose a theme with both light and dark colors to change the color scheme.")
+            }
+        }
+    }
+
+    // MARK: - Theme Gallery
     private var themeSettings: some View {
-        Section("Theme") {
-            let current = selectedTheme
+        VStack(alignment: .leading, spacing: 20) {
             ForEach(KeyboardTheme.Group.allCases, id: \.self) { group in
-                VStack(alignment: .leading, spacing: 8) {
+                VStack(alignment: .leading, spacing: 10) {
                     Text(group.title)
-                        .font(.subheadline)
-                        .fontWeight(.semibold)
-                        .foregroundStyle(.secondary)
-                    LazyVGrid(columns: columns(4), spacing: 12) {
+                        .font(.headline)
+                        .accessibilityAddTraits(.isHeader)
+                    LazyVGrid(columns: themeColumns, spacing: 14) {
                         ForEach(KeyboardTheme.all.filter { $0.group == group }) { theme in
-                            themeCard(theme, isSelected: theme.id == current.id)
+                            AppearanceOptionCard(
+                                title: theme.name,
+                                subtitle: theme.appearanceDescription,
+                                isSelected: theme.id == selectedTheme.id
+                            ) {
+                                themeID = theme.id
+                            } preview: {
+                                ThemeSwatch(theme: theme)
+                                    .environment(\.keycapStyle, keycapStyle)
+                                    .environment(\.keycapCorners, keycapCorners)
+                            }
+                            .id(theme.name)
+                            .accessibilityIdentifier("appearance.theme.\(theme.id)")
                         }
                     }
                 }
-                .padding(.vertical, 4)
             }
+        }
+    }
 
-            Picker("Appearance", selection: $appearance) {
-                ForEach(KeyboardAppearance.allCases) { appearance in
-                    Text(appearance.title).tag(appearance)
+    // Both theme collections fit complete rows of three or six.
+    private var themeColumns: [GridItem] {
+        Array(repeating: GridItem(.adaptive(minimum: 128), spacing: 14), count: 3)
+    }
+
+    // MARK: - Key Gallery
+    private var keySettings: some View {
+        VStack(spacing: 20) {
+            Picker("Corners", selection: $keycapCorners) {
+                ForEach(KeycapCorners.allCases) { corners in
+                    Text(corners.title).tag(corners)
                 }
             }
             .pickerStyle(.segmented)
-            .disabled(!current.isAdaptive)
+            .accessibilityIdentifier("appearance.corners")
 
-            if !current.isAdaptive {
-                Text(
-                    "\(current.name) only comes in \(current.appearanceDescription.lowercased())."
-                )
-                .font(.callout)
-                .foregroundStyle(.secondary)
-            }
-        }
-    }
-
-    // MARK: - Theme Card
-    private func themeCard(_ theme: KeyboardTheme, isSelected: Bool) -> some View {
-        AppearanceOptionCard(
-            title: theme.name,
-            subtitle: theme.appearanceDescription,
-            isSelected: isSelected
-        ) {
-            themeID = theme.id
-        } preview: {
-            ThemeSwatch(theme: theme)
-                .keyboardTheme()
-        }
-    }
-
-    // MARK: - Keys
-    private var keySettings: some View {
-        Section("Keys") {
-            LazyVGrid(columns: columns(5), spacing: 12) {
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 106), spacing: 14)], spacing: 14) {
                 ForEach(KeycapStyle.allCases) { style in
                     AppearanceOptionCard(
                         title: style.title,
@@ -86,34 +137,28 @@ struct AppearanceSettingsView: View {
                     ) {
                         keycapStyle = style
                     } preview: {
-                        SwatchKeys(unit: 42, fontSize: 15)
+                        SwatchKeys(unit: 42)
+                            .keyboardPalette(
+                                selectedTheme.palette(for: appearance.colorScheme ?? colorScheme)
+                            )
                             .environment(\.keycapStyle, style)
-                            .keyboardTheme()
+                            .environment(\.keycapCorners, keycapCorners)
                     }
+                    .id(style.title)
+                    .accessibilityIdentifier("appearance.style.\(style.id)")
                 }
             }
-            .padding(.vertical, 4)
-
-            Picker("Corners", selection: $keycapCorners) {
-                ForEach(KeycapCorners.allCases) { corners in
-                    Text(corners.title).tag(corners)
-                }
-            }
-            .pickerStyle(.segmented)
         }
     }
 
-    // MARK: - Resolution
+    // MARK: - Selected Theme
     private var selectedTheme: KeyboardTheme {
         KeyboardTheme.named(themeID)
-    }
-
-    private func columns(_ count: Int) -> [GridItem] {
-        Array(repeating: GridItem(.flexible(), spacing: 12), count: count)
     }
 }
 
 #Preview {
-    AppearanceSettingsView()
-        .frame(width: 680, height: 640)
+    @Previewable @State var page = SettingsSection.themes
+    AppearanceSettingsView(page: $page)
+        .frame(width: 650, height: 640)
 }

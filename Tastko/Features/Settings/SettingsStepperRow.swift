@@ -1,25 +1,37 @@
 import SwiftUI
 
-// MARK: - SettingsStepperRow
-/// A settings row with its label on the leading edge and the value beside the stepper.
-struct SettingsStepperRow<Value: Strideable>: View {
+// MARK: - Settings Stepper Row
+/// The slider covers the full range. The stepper makes precise changes without dragging.
+struct SettingsStepperRow: View {
     let title: String
-    @Binding var value: Value
-    let range: ClosedRange<Value>
-    let step: Value.Stride
+    @Binding var value: Double
+    let range: ClosedRange<Double>
+    let step: Double
     let valueText: Text
+    var accessibilityTitle: String?
+    var detail: String?
 
     // MARK: - Body
     var body: some View {
-        LabeledContent(title) {
+        LabeledContent {
             HStack(spacing: 8) {
+                Slider(value: $value, in: range, step: step) {
+                    Text(accessibilityTitle ?? title)
+                }
+                .labelsHidden()
+                .accessibilityValue(valueText)
+                .frame(minWidth: 100, idealWidth: 160, maxWidth: 190)
                 valueText
                     .monospacedDigit()
-                    .foregroundStyle(.secondary)
-                Stepper(title, value: $value, in: range, step: step)
+                    .frame(minWidth: 52, alignment: .trailing)
+                    .accessibilityHidden(true)
+                Stepper(accessibilityTitle ?? title, value: $value, in: range, step: step)
                     .labelsHidden()
                     .accessibilityValue(valueText)
             }
+        } label: {
+            Text(title)
+            if let detail { Text(detail) }
         }
     }
 }

@@ -7,30 +7,50 @@ struct KeyboardSettingsPreview: View {
 
     // MARK: - Body
     var body: some View {
+        GeometryReader { proxy in
+            let unit = min(proxy.size.width / 13, proxy.size.height / 3)
+            keys(unit: unit)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+        .aspectRatio(13.0 / 3.0, contentMode: .fit)
+        .frame(maxWidth: .infinity)
+        .padding(12)
+        .background(palette.chassis, in: .rect(cornerRadius: 14))
+        .overlay {
+            RoundedRectangle(cornerRadius: 14)
+                .strokeBorder(palette.border, lineWidth: 1)
+                .allowsHitTesting(false)
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Keyboard preview")
+        .accessibilityIdentifier("appearance.preview")
+    }
+
+    // MARK: - Sample Rows
+    private func keys(unit: CGFloat) -> some View {
         VStack(spacing: 0) {
             HStack(spacing: 0) {
-                SampleKey("esc", width: 1.5, role: .control)
-                ForEach(["Q", "W", "E", "R", "T", "Y"], id: \.self) { SampleKey($0) }
-                SampleKey("⌫", width: 1.5, role: .control)
+                SampleKey("esc", width: 1.5, unit: unit, role: .control)
+                ForEach(Array("QWERTYUIOP"), id: \.self) { SampleKey(String($0), unit: unit) }
+                SampleKey("⌫", width: 1.5, unit: unit, role: .control)
             }
             HStack(spacing: 0) {
-                SampleKey("⇧", width: 2, role: .control, isActive: true)
-                ForEach(["A", "S", "D", "F"], id: \.self) { SampleKey($0) }
-                SampleKey("´", isDeadKey: true)
-                SampleKey("↩", width: 2, role: .returnKey)
+                SampleKey("⇧", width: 2, unit: unit, role: .control, isActive: true)
+                ForEach(Array("ASDFGHJK"), id: \.self) { SampleKey(String($0), unit: unit) }
+                SampleKey("´", unit: unit, isDeadKey: true)
+                SampleKey("↩", width: 2, unit: unit, role: .returnKey)
             }
             HStack(spacing: 0) {
-                SampleKey("fn", width: 1.5, role: .control)
-                SampleKey("space", width: 6)
-                SampleKey("⌘", width: 1.5, role: .control)
+                SampleKey("fn", width: 1.5, unit: unit, role: .control)
+                SampleKey("⌥", width: 1.25, unit: unit, role: .control)
+                SampleKey("⌘", width: 1.25, unit: unit, role: .control)
+                SampleKey("space", width: 5, unit: unit)
+                ForEach(Array("←↑↓→"), id: \.self) {
+                    SampleKey(String($0), unit: unit, role: .control)
+                }
             }
         }
         .modifier(KeycapGroup())
-        .padding(14)
-        .frame(maxWidth: .infinity)
-        .background(palette.chassis, in: .rect(cornerRadius: 12, style: .continuous))
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("Keyboard preview")
     }
 }
 
@@ -41,20 +61,19 @@ struct ThemeSwatch: View {
 
     // MARK: - Body
     var body: some View {
-        HStack(spacing: 0) {
-            if let light = theme.light {
-                half(light)
-            }
-            if let dark = theme.dark {
-                half(dark)
+        GeometryReader { proxy in
+            let unit = min(40, proxy.size.width / 5)
+            HStack(spacing: 0) {
+                if let light = theme.light {
+                    SwatchKeys(unit: unit)
+                        .keyboardPalette(light)
+                }
+                if let dark = theme.dark {
+                    SwatchKeys(unit: unit)
+                        .keyboardPalette(dark)
+                }
             }
         }
-    }
-
-    // MARK: - Palette Half
-    private func half(_ palette: KeyboardPalette) -> some View {
-        SwatchKeys(unit: 28, fontSize: 12)
-            .keyboardPalette(palette)
     }
 }
 
@@ -62,14 +81,13 @@ struct ThemeSwatch: View {
 /// A plain and a latched key on the palette's chassis, filling the swatch.
 struct SwatchKeys: View {
     let unit: CGFloat
-    let fontSize: CGFloat
     @Environment(\.keyboardPalette) private var palette
 
     // MARK: - Body
     var body: some View {
         HStack(spacing: 0) {
-            SampleKey("A", unit: unit, fontSize: fontSize)
-            SampleKey("⇧", unit: unit, fontSize: fontSize, role: .control, isActive: true)
+            SampleKey("A", unit: unit)
+            SampleKey("⇧", unit: unit, role: .control, isActive: true)
         }
         .modifier(KeycapGroup())
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -83,7 +101,6 @@ struct SampleKey: View {
     let title: String
     let width: CGFloat
     let unit: CGFloat
-    let fontSize: CGFloat
     let role: KeycapRole
     let isActive: Bool
     let isDeadKey: Bool
@@ -96,7 +113,6 @@ struct SampleKey: View {
         _ title: String,
         width: CGFloat = 1,
         unit: CGFloat = 46,
-        fontSize: CGFloat = 16,
         role: KeycapRole = .typing,
         isActive: Bool = false,
         isDeadKey: Bool = false
@@ -104,7 +120,6 @@ struct SampleKey: View {
         self.title = title
         self.width = width
         self.unit = unit
-        self.fontSize = fontSize
         self.role = role
         self.isActive = isActive
         self.isDeadKey = isDeadKey
@@ -123,7 +138,7 @@ struct SampleKey: View {
             isDeadKey: isDeadKey
         ) {
             Text(title)
-                .font(KeyboardDesign.Typography.key(size: fontSize, height: unit))
+                .font(KeyboardDesign.Typography.key(size: unit * 0.38, height: unit))
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .padding(KeyboardDesign.Metrics.keyInset * scale)
