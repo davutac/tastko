@@ -8,6 +8,7 @@ Place the insertion point in a document, then use Tastko's floating keyboard. Th
 | --- | --- |
 | Click Shift, Option, Command, Control or Fn | A dot marks the selection for the next key. Click the selected modifier again to cancel. |
 | Click Command, then Shift, then Z | The receiving app gets Command-Shift-Z. Both one-shot selections clear on release. |
+| Hold a modifier with the mouse button for 0.75 seconds or longer | The modifier is released when you let go, like a hardware key. Use this for hold-to-talk shortcuts in other apps. A longer key repeat delay in macOS raises the 0.75 seconds. Needs mouse-down entry. |
 | Double-click a modifier | A lock marks the selection. It stays active until you click that modifier on either side. VoiceOver also has lock and unlock actions. |
 | Click Caps Lock | Changes the system Caps Lock state. The indicator also follows the physical keyboard. |
 | Click Option, or Option and Shift | Letter and symbol keys show the current input source's alternate characters. Select a highlighted accent to preview combinations with the next letter. |
@@ -45,6 +46,7 @@ Volume, display brightness and keyboard backlight levels can repeat while held. 
 Choose **Open Panel Editor** from the layout menu. Save a panel in [Apple's Panel Editor](https://support.apple.com/en-bh/guide/mac-help/mh43606/mac), then choose **Reload Panel Editor Profiles**. Tastko reads the saved configuration without modifying it.
 
 - Mac virtual keys and USB keyboard usages include left and right modifiers, navigation, keypad keys, international keys and F1–F20. A shortcut with recorded modifiers preserves those flags.
+- Panel Editor can save the left key code for the modifiers on both sides of the space bar. If a panel repeats a left modifier and has no right one, Tastko sends the right key for the rightmost button.
 - A keyboard macro may contain multiple key codes and literal strings. Events start in recorded order. Held keys repeat as key-down events, then release in the same order. Literal text keeps its case, whitespace and Unicode characters. Mixed recordings use one event stream so text cannot overtake preceding keys.
 - A modifier marked **Do not lock** lasts only for the press. A sticky repeating button starts on one activation and stops on the next. Switching apps cancels held keys and repeats. Hiding or minimizing Tastko, locking the screen, quitting or manually switching layouts also clears virtual modifiers.
 - Panel links can navigate within the current profile, return home, open the standard keyboard, go back or open Panel Editor. The function row and the word suggestions toolbar support show, hide and toggle actions. The permanent function-row button replaces imported toggles for that row. Showing suggestions leaves the prediction settings unchanged.

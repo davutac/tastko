@@ -390,6 +390,59 @@ struct PanelEditorProfileImporterTests {
         #expect(button.pressBehavior == .oneShot)
     }
 
+    // MARK: - Modifier Sides
+    @Test(arguments: [
+        (224, ModifierKey.leftControl, ModifierKey.rightControl),
+        (225, .leftShift, .rightShift),
+        (226, .leftOption, .rightOption),
+        (227, .leftCommand, .rightCommand),
+    ])
+    func rightmostDuplicateLeftModifierBecomesTheRightKey(
+        usage: Int,
+        left: ModifierKey,
+        right: ModifierKey
+    ) throws {
+        // Saved out of order: the position decides, not the order in the file.
+        let buttons = try importedModifiers([(300, usage), (0, usage), (40, usage)])
+        #expect(
+            buttons.map(\.primaryAction) == [.modifier(right), .modifier(left), .modifier(left)]
+        )
+        #expect(buttons.allSatisfy { $0.pressBehavior == .oneShot && $0.secondaryAction == .none })
+        #expect(Set(buttons.map(\.title)).count == 1)
+    }
+
+    @Test func explicitSidesSingleKeysAndStackedKeysStayAsSaved() throws {
+        let explicit = try importedModifiers([(0, 227), (40, 227), (300, 231)])
+        #expect(
+            explicit.map(\.primaryAction) == [
+                .modifier(.leftCommand), .modifier(.leftCommand), .modifier(.rightCommand),
+            ]
+        )
+        let single = try importedModifiers([(300, 227), (0, 225)])
+        #expect(single.map(\.primaryAction) == [.modifier(.leftCommand), .modifier(.leftShift)])
+        let stacked = try importedModifiers([(0, 227), (0, 227)])
+        #expect(stacked.allSatisfy { $0.primaryAction == .modifier(.leftCommand) })
+        let function = try importedModifiers([(0, 232), (300, 232)])
+        #expect(function.allSatisfy { $0.primaryAction == .modifier(.function) })
+    }
+
+    private func importedModifiers(_ keys: [(x: Int, usage: Int)]) throws -> [PanelEditorButton] {
+        let panels = try PanelEditorProfileImporter.panels(
+            from: definitions(
+                panelObjects: keys.enumerated().map { index, key in
+                    keyButton(
+                        id: "KEY\(index)",
+                        rect: "{{\(key.x), 0}, {38, 35}}",
+                        usbKeyCode: key.usage
+                    )
+                }
+            ),
+            profileIdentifier: "PROFILE",
+            profileDisplayName: "Fixture"
+        )
+        return try #require(panels.first).buttons
+    }
+
     @Test func importsFunctionUsageAsToggleModifier() throws {
         let panels = try PanelEditorProfileImporter.panels(
             from: definitions(

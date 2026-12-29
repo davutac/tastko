@@ -134,6 +134,7 @@ nonisolated enum PanelEditorProfileImporter {
             panelIdentifier: panelIdentifier,
             to: &buttons
         )
+        assignRightModifiers(in: &buttons)
 
         let associatedApplicationBundleIdentifiers =
             (dictionary["AssociatedApplications"] as? [[String: Any]] ?? [])
@@ -230,6 +231,31 @@ nonisolated enum PanelEditorProfileImporter {
             secondaryAction: importedAction.action.addingShiftModifier,
             pressBehavior: importedAction.pressBehavior
         )
+    }
+
+    // MARK: - Modifier Sides
+    /// Panel Editor can save the left key code for the modifiers on both sides of the
+    /// space bar. Apps that bind a right-side modifier would never see one, so the
+    /// rightmost duplicate becomes the right key unless the panel already has it.
+    private static func assignRightModifiers(in buttons: inout [PanelEditorButton]) {
+        for left in ModifierKey.allCases {
+            guard let right = left.rightCounterpart,
+                !buttons.contains(where: { $0.primaryAction == .modifier(right) })
+            else { continue }
+            let candidates = buttons.indices.filter {
+                buttons[$0].primaryAction == .modifier(left)
+            }
+            guard
+                let first = candidates.min(by: {
+                    buttons[$0].frame.midX < buttons[$1].frame.midX
+                }),
+                let last = candidates.max(by: {
+                    buttons[$0].frame.midX < buttons[$1].frame.midX
+                }),
+                buttons[first].frame.midX < buttons[last].frame.midX
+            else { continue }
+            buttons[last] = buttons[last].replacingPrimaryAction(with: .modifier(right))
+        }
     }
 
     private static func buttonShape(for key: Key?, frame: CGRect) -> PanelEditorButtonShape {

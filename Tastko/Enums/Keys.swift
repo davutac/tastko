@@ -230,6 +230,18 @@ nonisolated enum ModifierKey: String, CaseIterable, Codable, Hashable, Sendable 
             .function
         }
     }
+
+    // MARK: - Opposite Side
+    /// The right-side key of a left-side modifier. Fn has only one side.
+    var rightCounterpart: ModifierKey? {
+        switch self {
+        case .leftShift: .rightShift
+        case .leftCommand: .rightCommand
+        case .leftOption: .rightOption
+        case .leftControl: .rightControl
+        case .rightShift, .rightCommand, .rightOption, .rightControl, .function: nil
+        }
+    }
 }
 
 // MARK: - KeyModifiers

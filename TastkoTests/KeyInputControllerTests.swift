@@ -261,6 +261,94 @@ struct KeyInputControllerTests {
         )
     }
 
+    // MARK: - Held One-Shot Modifiers
+    @Test(arguments: [false, true])
+    func holdingAOneShotModifierReleasesItWithTheMouseButton(_ driftsOffKey: Bool) {
+        var now: TimeInterval = 10
+        let controller = makeController(
+            timing: KeyRepeatTiming(delay: .milliseconds(250), interval: .seconds(60)),
+            uptime: { now }
+        )
+        let command = button(.modifier(.rightCommand), behavior: .oneShot)
+        controller.pointerDown(command, at: .zero, time: now)
+        controller.press(command, with: .leftClick)
+        now += 2
+        #expect(controller.isEngaged(command))
+        if driftsOffKey {
+            let outside = CGPoint(x: 400, y: 400)
+            #expect(controller.pointerMoved(command, to: outside, time: now) == .tracking)
+            #expect(controller.isEngaged(command))
+            controller.pointerUp(command, at: outside, time: now, inside: false)
+        }
+        else {
+            controller.release(command)
+        }
+        #expect(keyboard.effectiveModifiers.isEmpty)
+        #expect(
+            poster.events == [
+                .key(.rightCommand, .command, true), .key(.rightCommand, [], false),
+            ]
+        )
+
+        // The next click starts over instead of counting as a double-click.
+        controller.press(command, with: .leftClick)
+        controller.release(command)
+        #expect(keyboard.latchedModifiers == [.rightCommand])
+    }
+
+    @Test(arguments: [(0.25, 0.7), (2.0, 1.9)])
+    func slowClicksStillLatchBelowTheHoldThreshold(repeatDelay: Double, press: Double) {
+        var now: TimeInterval = 10
+        let controller = makeController(
+            timing: KeyRepeatTiming(delay: .seconds(repeatDelay), interval: .seconds(60)),
+            uptime: { now }
+        )
+        let command = button(.modifier(.leftCommand), behavior: .oneShot)
+        controller.press(command, with: .leftClick)
+        now += press
+        controller.release(command)
+        #expect(keyboard.latchedModifiers == [.leftCommand])
+        #expect(poster.events == [.key(.leftCommand, .command, true)])
+    }
+
+    @Test func holdingTheSecondClickKeepsTheLock() {
+        var now: TimeInterval = 10
+        let controller = makeController(
+            timing: KeyRepeatTiming(delay: .milliseconds(250), interval: .seconds(60)),
+            uptime: { now }
+        )
+        let command = button(.modifier(.leftCommand), behavior: .oneShot)
+        controller.press(command, with: .leftClick)
+        controller.release(command)
+        now += 0.01
+        controller.press(command, with: .leftClick)
+        now += 5
+        controller.release(command)
+        #expect(controller.isLocked(command))
+        #expect(poster.events == [.key(.leftCommand, .command, true)])
+    }
+
+    @Test func aHeldModifierIsNotReleasedTwiceAfterAKeyConsumedIt() {
+        var now: TimeInterval = 10
+        let controller = makeController(
+            timing: KeyRepeatTiming(delay: .milliseconds(250), interval: .seconds(60)),
+            uptime: { now }
+        )
+        let command = button(.modifier(.leftCommand), behavior: .oneShot)
+        controller.press(command, with: .leftClick)
+        controller.activate(button(.keyStroke(KeyStroke(.a))), with: .leftClick)
+        now += 5
+        controller.release(command)
+        #expect(keyboard.effectiveModifiers.isEmpty)
+        #expect(
+            poster.events == [
+                .key(.leftCommand, .command, true),
+                .key(.a, .command, true), .key(.a, .command, false),
+                .key(.leftCommand, [], false),
+            ]
+        )
+    }
+
     // MARK: - Do Not Lock
     @Test func momentaryModifiersOnlyApplyWhilePressed() {
         let controller = makeController()

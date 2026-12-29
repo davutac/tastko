@@ -28,7 +28,7 @@ In **Appearance**, try themes, key styles, and corners on the keyboard preview. 
 
 ## Typing and shortcuts
 
-Click **Shift**, **Option**, **Control**, **Command** or **Fn** once to apply it to the next key. Combine modifiers by selecting them in sequence. Double-click a modifier to lock it, then click either side to release it. VoiceOver also offers **Lock modifier** and **Unlock modifier**.
+Click **Shift**, **Option**, **Control**, **Command** or **Fn** once to apply it to the next key. Combine modifiers by selecting them in sequence. Double-click a modifier to lock it, then click either side to release it. Hold one down with the mouse to release it when you let go, for example for push-to-talk. VoiceOver also offers **Lock modifier** and **Unlock modifier**.
 
 The function row follows the connected keyboard and the Mac's standard function key preference. Select **Fn** to switch layers. Fn with Delete, Return or an arrow gives Forward Delete, keypad Enter, Home, End, Page Up or Page Down.
 
