@@ -35,6 +35,7 @@ final class KeyInputController {
         [String: (point: CGPoint, time: TimeInterval, clickCount: Int)] = [:]
     @ObservationIgnored private var deferredTaps: [String: DeferredTap] = [:]
     @ObservationIgnored private var lastLatch: (id: String, time: TimeInterval, session: UUID)?
+    @ObservationIgnored private var modifierPresses: [String: ModifierPress] = [:]
     @ObservationIgnored private var swipedWordNeedsSpace = false
 
     // MARK: - Hold
@@ -51,6 +52,14 @@ final class KeyInputController {
         let latchedModifiers: Set<ModifierKey>
         let output: Output
         var repeatTask: Task<Void, Never>?
+    }
+
+    // MARK: - ModifierPress
+    /// A one-shot modifier the pointer latched and still holds down.
+    private struct ModifierPress {
+        let modifier: ModifierKey
+        let time: TimeInterval
+        let session: UUID
     }
 
     // MARK: - DeferredTap
@@ -200,6 +209,7 @@ final class KeyInputController {
             type(tap)
             return
         }
+        endModifierPress(button.id)
         if !isSticky(button) { endHold(button.id) }
     }
 
@@ -207,6 +217,7 @@ final class KeyInputController {
     func cancel(_ button: PanelEditorButton) {
         pointerOrigins[button.id] = nil
         if removeDeferredTap(button.id)?.tracksSwipe == true { swipe?.cancel() }
+        endModifierPress(button.id)
         endHold(button.id)
     }
 
@@ -225,6 +236,8 @@ final class KeyInputController {
         to point: CGPoint,
         time: TimeInterval
     ) -> KeyPointerDisposition {
+        // A held modifier must survive a drifting pointer until the button comes up.
+        if modifierPresses[button.id] != nil { return .tracking }
         guard deferredTaps[button.id]?.tracksSwipe == true, let swipe else { return .standard }
         let swiping = swipe.move(buttonID: button.id, to: point, time: time)
         if swiping || !button.frame.contains(point) {
@@ -373,7 +386,7 @@ final class KeyInputController {
         guard holds[button.id] == nil else { return }
         let behavior = button.pressBehavior
         if case .modifier(let modifier) = action, behavior == .oneShot {
-            select(modifier, on: button.id, clickCount: clickCount)
+            select(modifier, on: button.id, clickCount: clickCount, hold: hold)
             return
         }
         lastLatch = nil
@@ -451,7 +464,8 @@ final class KeyInputController {
     }
 
     // MARK: - One-Shot and Locked Modifiers
-    private func select(_ modifier: ModifierKey, on id: String, clickCount: Int?) {
+    private func select(_ modifier: ModifierKey, on id: String, clickCount: Int?, hold: Bool) {
+        modifierPresses[id] = nil
         let now = uptime()
         // AppKit counts clicks at the event source, including the user's timing
         // and movement thresholds. VoiceOver activations have no mouse event.
@@ -468,6 +482,34 @@ final class KeyInputController {
             keyboard.latchedModifiers.contains(modifier)
         else { return }
         lastLatch = (id, now, keyboard.inputSession)
+        if hold {
+            modifierPresses[id] = ModifierPress(
+                modifier: modifier,
+                time: now,
+                session: keyboard.inputSession
+            )
+        }
+    }
+
+    // MARK: - Held One-Shot Modifiers
+    /// A press at least this long holds the modifier like a hardware key instead of
+    /// latching it. Slow clicks must keep latching, so it never undercuts the key
+    /// repeat delay, which people who need longer presses raise.
+    private var modifierHoldThreshold: TimeInterval {
+        max(0.75, (timing ?? .current).map { $0.delay / .seconds(1) } ?? 0)
+    }
+
+    /// Releases a modifier held past the threshold. Other apps' hold-to-talk keys need the
+    /// key up here, since they treat the second click that ends a latch as other input.
+    private func endModifierPress(_ id: String) {
+        guard let press = modifierPresses.removeValue(forKey: id),
+            press.session == keyboard.inputSession,
+            uptime() - press.time >= modifierHoldThreshold,
+            keyboard.latchedModifiers.contains(press.modifier)
+        else { return }
+        lastLatch = nil
+        // KeyboardService records a delivery failure for the status view.
+        _ = try? keyboard.toggleLatch(press.modifier)
     }
 
     // MARK: - Held Key Flags

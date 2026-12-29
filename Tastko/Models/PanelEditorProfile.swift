@@ -28,6 +28,23 @@ nonisolated struct PanelEditorButton: Codable, Identifiable, Equatable, Hashable
     let primaryAction: KeyAction
     let secondaryAction: KeyAction
     let pressBehavior: KeyPressBehavior
+
+    // MARK: - Action Replacement
+    func replacingPrimaryAction(with action: KeyAction) -> Self {
+        Self(
+            id: id,
+            frame: frame,
+            title: title,
+            secondaryTitle: secondaryTitle,
+            fontSize: fontSize,
+            backgroundColor: backgroundColor,
+            foregroundColor: foregroundColor,
+            shape: shape,
+            primaryAction: action,
+            secondaryAction: action.addingShiftModifier,
+            pressBehavior: pressBehavior
+        )
+    }
 }
 
 // MARK: - PanelEditorPanel
