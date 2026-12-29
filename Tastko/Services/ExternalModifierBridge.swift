@@ -96,10 +96,12 @@ nonisolated struct ExternalModifierSelection {
 
 // MARK: - ExternalModifierBridge
 /// Enables a session tap for selected modifiers and outstanding Fn key releases.
-/// It never prompts for additional access, suppresses events, or inspects characters.
+/// It never prompts for additional access or inspects characters, and hides only clicks on
+/// Tastko's own selected modifiers from other apps.
 @MainActor
 final class ExternalModifierBridge {
     private var selection = ExternalModifierSelection()
+    private var click = SelectedModifierClick()
     private var tap: CFMachPort?
     private var source: CFRunLoopSource?
     private let consume: @MainActor () -> Void
@@ -121,12 +123,16 @@ final class ExternalModifierBridge {
     // MARK: - Session Boundary
     func reset() {
         selection = ExternalModifierSelection()
+        click.cancel()
         reconcileTap()
     }
 
     // MARK: - Listening State
+    /// A hidden click keeps the tap on until its mouse up, after the selection has ended.
+    private var shouldListen: Bool { !selection.isEmpty || click.isActive }
+
     private func reconcileTap() {
-        let shouldListen = !selection.isEmpty
+        let shouldListen = shouldListen
         if let tap {
             // Tearing down a Mach port can discard queued events, including the
             // key that consumed the latch. A disabled tap receives no new events
@@ -182,11 +188,28 @@ final class ExternalModifierBridge {
         let bridge = Unmanaged<ExternalModifierBridge>.fromOpaque(context).takeUnretainedValue()
         if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
             MainActor.assumeIsolated {
-                if let tap = bridge.tap, !bridge.selection.isEmpty {
+                // The mouse up may have passed while the tap was off.
+                bridge.click.cancel()
+                if let tap = bridge.tap, bridge.shouldListen {
                     CGEvent.tapEnable(tap: tap, enable: true)
                 }
             }
             return result
+        }
+        if [.leftMouseDown, .leftMouseDragged, .leftMouseUp].contains(type) {
+            let location = event.unflippedLocation
+            let clickCount = Int(event.getIntegerValueField(.mouseEventClickState))
+            switch MainActor.assumeIsolated({
+                bridge.routeClick(type, at: location, clickCount: clickCount)
+            }) {
+            case .pass:
+                break
+            case .hide:
+                return nil
+            case .hideButton:
+                event.type = .mouseMoved
+                return result
+            }
         }
         guard MainActor.assumeIsolated({ !bridge.selection.isEmpty }),
             !IsSecureEventInputEnabled()
@@ -203,6 +226,32 @@ final class ExternalModifierBridge {
             if consumed || selection.isEmpty { bridge.finishAfterDelivery() }
         }
         return result
+    }
+
+    // MARK: - Selected Modifier Clicks
+    private func routeClick(
+        _ type: CGEventType,
+        at point: CGPoint,
+        clickCount: Int
+    ) -> SelectedModifierClick.Delivery {
+        click.route(type, at: point, clickCount: clickCount, findKey: selectedKey) { action in
+            // The main queue keeps the events in order.
+            DispatchQueue.main.async { [weak self] in
+                action()
+                self?.reconcileTap()
+            }
+        }
+    }
+
+    // MARK: - Selected Modifier Lookup
+    private func selectedKey(at point: CGPoint) -> KeyMouseEventNSView? {
+        // A window above the keyboard keeps its clicks.
+        let number = NSWindow.windowNumber(at: point, belowWindowWithWindowNumber: 0)
+        guard !selection.isEmpty,
+            let panel = NSApp.window(withWindowNumber: number) as? AlwaysOnTopPanel,
+            let content = panel.contentView
+        else { return nil }
+        return KeyMouseEventNSView.key(at: panel.convertPoint(fromScreen: point), in: content)
     }
 
     // MARK: - Outside Press Completion

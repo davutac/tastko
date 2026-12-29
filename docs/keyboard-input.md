@@ -6,7 +6,7 @@ Place the insertion point in a document, then use Tastko's floating keyboard. Th
 
 | Gesture | Result |
 | --- | --- |
-| Click Shift, Option, Command, Control or Fn | A dot marks the selection for the next key. Click the selected modifier again to cancel. |
+| Click Shift, Option, Command, Control or Fn | A dot marks the selection for the next key. Click the selected modifier again to cancel. Other apps don't see that second click, so one click can start a hold-to-talk shortcut and the next one end it. |
 | Click Command, then Shift, then Z | The receiving app gets Command-Shift-Z. Both one-shot selections clear on release. |
 | Hold a modifier with the mouse button for 0.75 seconds or longer | The modifier is released when you let go, like a hardware key. Use this for hold-to-talk shortcuts in other apps. A longer key repeat delay in macOS raises the 0.75 seconds. Needs mouse-down entry. |
 | Double-click a modifier | A lock marks the selection. It stays active until you click that modifier on either side. VoiceOver also has lock and unlock actions. |
@@ -15,7 +15,7 @@ Place the insertion point in a document, then use Tastko's floating keyboard. Th
 
 The layout and the posted key events use the same keyboard type. Accents depend on the input source. For example, on the U.S. layout, Option-E followed by E enters “é”. Input methods that do not supply a character layout handle composition themselves. See [Apple's Accessibility Keyboard guide](https://support.apple.com/en-gb/guide/mac-help/mchlc74c1c9f/mac).
 
-With Accessibility access, selected modifiers also work with outside keys, clicks, drags and scrolling. A one-shot modifier follows the first outside press through its release. The event tap runs while a modifier is selected or an Fn-remapped key still needs its matching release. It ignores Tastko's own events, skips secure input and never reads the typed characters. The keyboard's prediction and spelling features have separate text-access rules.
+With Accessibility access, selected modifiers also work with outside keys, clicks, drags and scrolling. A one-shot modifier follows the first outside press through its release. The event tap also hides left clicks on a selected modifier from other apps, since some hold-to-talk shortcuts cancel on any click. It runs while a modifier is selected or an Fn-remapped key still needs its matching release. It ignores Tastko's own events, skips secure input and never reads the typed characters. The keyboard's prediction and spelling features have separate text-access rules.
 
 ## Use the function row
 

@@ -148,6 +148,15 @@ final class KeyInputController {
         return keyboard.lockedModifiers.flags.contains(modifier.modifiers)
     }
 
+    // MARK: - Modifier Selection
+    /// Whether selecting the button again ends or locks its modifier. Physical keys don't count.
+    func endsSelection(_ button: PanelEditorButton) -> Bool {
+        guard button.pressBehavior == .oneShot, case .modifier(let modifier) = button.primaryAction
+        else { return false }
+        return keyboard.latchedModifiers.union(keyboard.lockedModifiers).flags
+            .contains(modifier.modifiers)
+    }
+
     // MARK: - Accessibility Lock Action
     func toggleLock(_ button: PanelEditorButton) {
         guard button.pressBehavior == .oneShot, case .modifier(let modifier) = button.primaryAction
