@@ -42,7 +42,8 @@ struct PanelEditorButtonView: View {
                     ended: {
                         input.pointerUp(button, at: panelPoint($0), time: $1, inside: $2)
                     }
-                )
+                ),
+                endsSelection: { input.endsSelection(button) }
             )
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .accessibilityHidden(true)

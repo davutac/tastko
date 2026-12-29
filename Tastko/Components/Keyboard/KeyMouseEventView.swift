@@ -74,6 +74,8 @@ struct KeyMouseEventView: NSViewRepresentable {
     let mouseReleasedInside: (KeyMouseButton) -> Void
     let mouseCancelled: () -> Void
     var pointer: KeyPointerTracking?
+    /// Whether a click now would end the key's modifier selection. See `SelectedModifierClick`.
+    var endsSelection: @MainActor () -> Bool = { false }
 
     // MARK: - Coordinator
     func makeCoordinator() -> Coordinator {
@@ -92,6 +94,7 @@ struct KeyMouseEventView: NSViewRepresentable {
 
         view.delegate = context.coordinator
         view.hitRegion = hitRegion
+        view.endsSelection = endsSelection
 
         return view
     }
@@ -104,6 +107,7 @@ struct KeyMouseEventView: NSViewRepresentable {
         context.coordinator.pointer = pointer
         nsView.delegate = context.coordinator
         nsView.hitRegion = hitRegion
+        nsView.endsSelection = endsSelection
     }
 
     // MARK: - Coordinator
@@ -261,6 +265,7 @@ extension KeyMouseEventNSViewDelegate {
 final class KeyMouseEventNSView: NSView, WindowMouseInteractiveRegion {
     weak var delegate: (any KeyMouseEventNSViewDelegate)?
     var hitRegion: KeyMouseHitRegion = .rectangle
+    var endsSelection: @MainActor () -> Bool = { false }
 
     private var pressedButton: KeyMouseButton?
     /// Whether the press follows the pointer outside the key, as a swipe does.
@@ -278,6 +283,21 @@ final class KeyMouseEventNSView: NSView, WindowMouseInteractiveRegion {
         }
 
         return super.hitTest(point)
+    }
+
+    // MARK: - Key Lookup
+    /// The key at a point in window coordinates, in `view` or below it.
+    static func key(at windowPoint: NSPoint, in view: NSView) -> KeyMouseEventNSView? {
+        guard !view.isHidden else { return nil }
+        if let key = view as? KeyMouseEventNSView,
+            key.hitRegion.contains(key.convert(windowPoint, from: nil), in: key.bounds)
+        {
+            return key
+        }
+        for subview in view.subviews.reversed() {
+            if let key = key(at: windowPoint, in: subview) { return key }
+        }
+        return nil
     }
 
     // MARK: - First Mouse
@@ -356,7 +376,7 @@ final class KeyMouseEventNSView: NSView, WindowMouseInteractiveRegion {
         }
     }
 
-    private func cancelTracking() {
+    func cancelTracking() {
         guard pressedButton != nil else {
             return
         }

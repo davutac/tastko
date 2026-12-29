@@ -44,6 +44,24 @@ struct KeyInputControllerTests {
         )
     }
 
+    // MARK: - Modifier Selection
+    @Test func onlyASelectedOneShotModifierEndsOnTheNextClick() throws {
+        let controller = makeController()
+        let right = button(.modifier(.rightCommand), behavior: .oneShot)
+        let left = button(.modifier(.leftCommand), behavior: .oneShot)
+        let shift = button(.modifier(.leftShift), behavior: .oneShot)
+        #expect(!controller.endsSelection(right))
+        try keyboard.toggleLatch(.rightCommand)
+        #expect(controller.endsSelection(right))
+        #expect(controller.endsSelection(left))
+        #expect(!controller.endsSelection(shift))
+        #expect(!controller.endsSelection(button(.keyStroke(KeyStroke(.a)))))
+        try keyboard.toggleLatch(.rightCommand, lockIfLatched: true)
+        #expect(controller.endsSelection(right))
+        try keyboard.toggleLatch(.rightCommand)
+        #expect(!controller.endsSelection(right))
+    }
+
     // MARK: - Taps
     @Test func oneShotModifierLatchesAndTheNextKeyConsumesIt() {
         let controller = makeController()
